@@ -1,0 +1,546 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  Activity,
+  AlertCircle,
+  Bell,
+  Building2,
+  Check,
+  ChevronRight,
+  CircleHelp,
+  Clipboard,
+  Clock3,
+  Copy,
+  CreditCard,
+  ExternalLink,
+  Gauge,
+  LayoutDashboard,
+  Link2,
+  LoaderCircle,
+  LocateFixed,
+  LogOut,
+  MapPin,
+  Menu,
+  Navigation,
+  Plus,
+  Radio,
+  RefreshCw,
+  Search,
+  Settings,
+  ShieldCheck,
+  Square,
+  Users,
+  X,
+} from "lucide-react";
+import type { SessionUser } from "@/lib/auth";
+
+type LatestLocation = {
+  latitude: number;
+  longitude: number;
+  accuracy: number;
+  speed: number | null;
+  heading: number | null;
+  capturedAt: string;
+  receivedAt: string;
+  queuedOffline: boolean;
+};
+
+type TrackingItem = {
+  id: string;
+  publicId: string;
+  title: string;
+  driverName: string;
+  driverPhone: string;
+  vehicleLabel: string;
+  status: "DRAFT" | "ACTIVE" | "COMPLETED" | "CANCELLED" | "EXPIRED";
+  startsAt: string;
+  expiresAt: string;
+  consentedAt: string | null;
+  firstLocationAt: string | null;
+  lastLocationAt: string | null;
+  endedAt: string | null;
+  pingCount: number;
+  latestLocation: LatestLocation | null;
+  createdAt: string;
+};
+
+type BillingPeek = {
+  plan?: { name: string };
+  subscription?: { status: string; currentPeriodEnd: string };
+  usage?: {
+    includedRequests: number;
+    requestsUsed: number;
+    remaining: number;
+    percentage: number;
+    warningThreshold: number;
+  };
+};
+
+type ApiEnvelope<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: { message: string; code?: string } };
+
+const emptyForm = {
+  driverName: "",
+  driverPhone: "",
+  vehicleLabel: "",
+  title: "",
+  expiresInHours: "24",
+};
+
+function ago(value: string | null | undefined, now: number) {
+  if (!value) return "Waiting";
+  const delta = Math.max(0, now - new Date(value).getTime());
+  if (delta < 60_000) return "Just now";
+  if (delta < 3_600_000) return `${Math.floor(delta / 60_000)}m ago`;
+  if (delta < 86_400_000) return `${Math.floor(delta / 3_600_000)}h ago`;
+  return `${Math.floor(delta / 86_400_000)}d ago`;
+}
+
+function accuracy(value?: number) {
+  if (value === undefined) return "—";
+  return value < 1000 ? `±${Math.round(value)} m` : `±${(value / 1000).toFixed(1)} km`;
+}
+
+function statusLabel(item: TrackingItem, now: number) {
+  if (item.status !== "ACTIVE") return item.status.toLowerCase();
+  if (!item.latestLocation) return "link opened";
+  const age = now - new Date(item.latestLocation.receivedAt).getTime();
+  return age <= 45_000 ? "live now" : "last seen";
+}
+
+export function DashboardClient({ user }: { user: SessionUser }) {
+  const [items, setItems] = useState<TrackingItem[]>([]);
+  const [selectedId, setSelectedId] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
+  const [showCreate, setShowCreate] = useState(false);
+  const [showMobileNav, setShowMobileNav] = useState(false);
+  const [form, setForm] = useState(emptyForm);
+  const [creating, setCreating] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [createdLink, setCreatedLink] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [billing, setBilling] = useState<BillingPeek | null>(null);
+  const [lastRefresh, setLastRefresh] = useState<Date | null>(null);
+  const [now, setNow] = useState(0);
+
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setRefreshing(true);
+    try {
+      const response = await fetch("/api/requests", { cache: "no-store" });
+      const payload = (await response.json()) as ApiEnvelope<{ requests: TrackingItem[] }>;
+      if (!payload.ok) throw new Error(payload.error.message);
+      setItems(payload.data.requests);
+      setSelectedId((current) =>
+        payload.data.requests.some((item) => item.id === current)
+          ? current
+          : payload.data.requests[0]?.id ?? "",
+      );
+      setError("");
+      setLastRefresh(new Date());
+      setNow(Date.now());
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : "Could not load tracking requests.");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const initialTimer = window.setTimeout(() => {
+      void load(true);
+      void fetch("/api/billing/summary", { cache: "no-store" })
+        .then(async (response) => {
+          const payload = (await response.json()) as ApiEnvelope<BillingPeek>;
+          if (payload.ok) setBilling(payload.data);
+        })
+        .catch(() => undefined);
+    }, 0);
+    const timer = window.setInterval(() => void load(true), 5_000);
+    const clock = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(timer);
+      window.clearInterval(clock);
+    };
+  }, [load]);
+
+  const filtered = useMemo(() => {
+    const normalized = query.trim().toLowerCase();
+    if (!normalized) return items;
+    return items.filter((item) =>
+      [item.driverName, item.vehicleLabel, item.title, item.status]
+        .join(" ")
+        .toLowerCase()
+        .includes(normalized),
+    );
+  }, [items, query]);
+  const selected = items.find((item) => item.id === selectedId) ?? filtered[0] ?? items[0];
+  const liveCount = items.filter((item) => {
+    if (!item.latestLocation || item.status !== "ACTIVE") return false;
+    return now - new Date(item.latestLocation.receivedAt).getTime() <= 45_000;
+  }).length;
+  const pendingCount = items.filter((item) => item.status === "ACTIVE" && !item.latestLocation).length;
+
+  async function createRequest(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setCreating(true);
+    setFormError("");
+    try {
+      const response = await fetch("/api/requests", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          ...form,
+          title: form.title || undefined,
+          driverPhone: form.driverPhone || undefined,
+          vehicleLabel: form.vehicleLabel || undefined,
+          expiresInHours: Number(form.expiresInHours),
+        }),
+      });
+      const payload = (await response.json()) as ApiEnvelope<{ trackingUrl: string }>;
+      if (!payload.ok) throw new Error(payload.error.message);
+      setCreatedLink(payload.data.trackingUrl);
+      setForm(emptyForm);
+      void load(true);
+    } catch (createError) {
+      setFormError(
+        createError instanceof Error ? createError.message : "Could not create the tracking link.",
+      );
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function copyLink() {
+    await navigator.clipboard.writeText(createdLink);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 2_000);
+  }
+
+  async function endRequest(item: TrackingItem, action: "CANCEL" | "COMPLETE") {
+    const response = await fetch(`/api/requests/${item.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action }),
+    });
+    const payload = (await response.json()) as ApiEnvelope<{ status: string }>;
+    if (!payload.ok) {
+      setError(payload.error.message);
+      return;
+    }
+    void load(true);
+  }
+
+  async function logout() {
+    await fetch("/api/auth/logout", { method: "POST" });
+    window.location.href = "/";
+  }
+
+  const mapUrl = selected?.latestLocation
+    ? `https://maps.google.com/maps?q=${selected.latestLocation.latitude},${selected.latestLocation.longitude}&z=16&output=embed`
+    : "";
+
+  return (
+    <div className="app-shell">
+      <aside className={`app-sidebar ${showMobileNav ? "is-open" : ""}`}>
+        <div className="app-brand">
+          <span className="app-brand-mark" aria-hidden="true"><LocateFixed size={22} /></span>
+          <span><strong>Locate Now</strong><small>Dispatch workspace</small></span>
+        </div>
+        <nav className="app-nav" aria-label="Main navigation">
+          <Link className="is-active" href="/dashboard"><LayoutDashboard size={18} /> Live dispatch</Link>
+          <Link href="/dashboard/team"><Users size={18} /> Team</Link>
+          <Link href="/dashboard/branches"><Building2 size={18} /> Branches</Link>
+          <Link href="/dashboard/billing"><CreditCard size={18} /> Billing</Link>
+          <Link href="/dashboard/settings"><Settings size={18} /> Settings</Link>
+        </nav>
+        <div className="sidebar-plan">
+          <div><Gauge size={18} /><span>{billing?.plan?.name ?? "Free Trial"}</span></div>
+          <strong>
+            {billing?.usage
+              ? `${billing.usage.requestsUsed} of ${billing.usage.includedRequests}`
+              : "Loading usage"}
+          </strong>
+          <div className="mini-progress" aria-hidden="true">
+            <span style={{ width: `${Math.min(100, billing?.usage?.percentage ?? 0)}%` }} />
+          </div>
+          <Link href="/dashboard/billing">Manage plan <ChevronRight size={15} /></Link>
+        </div>
+        <button className="sidebar-user" type="button" onClick={logout}>
+          <span>{user.fullName.slice(0, 1).toUpperCase()}</span>
+          <span><strong>{user.fullName}</strong><small>{user.email}</small></span>
+          <LogOut size={17} aria-label="Sign out" />
+        </button>
+      </aside>
+
+      {showMobileNav && (
+        <button className="nav-scrim" aria-label="Close navigation" onClick={() => setShowMobileNav(false)} />
+      )}
+
+      <main className="app-main">
+        <header className="app-topbar">
+          <div className="mobile-brand">
+            <button className="icon-button" onClick={() => setShowMobileNav(true)} aria-label="Open navigation">
+              <Menu size={21} />
+            </button>
+            <strong>Locate Now</strong>
+          </div>
+          <div className="topbar-context">
+            <span className="live-indicator"><i /> Operations online</span>
+            <span>{lastRefresh ? `Updated ${ago(lastRefresh.toISOString(), now)}` : "Connecting…"}</span>
+          </div>
+          <div className="topbar-actions">
+            <button className="icon-button" aria-label="Help"><CircleHelp size={19} /></button>
+            <button className="icon-button notification-button" aria-label="Notifications"><Bell size={19} /><i /></button>
+            <button className="primary-action compact" onClick={() => setShowCreate(true)}>
+              <Plus size={18} /> New tracking link
+            </button>
+          </div>
+        </header>
+
+        <section className="workspace">
+          <div className="workspace-heading">
+            <div>
+              <p className="eyebrow">LIVE OPERATIONS</p>
+              <h1>Know where the work is moving.</h1>
+              <p>Create a consent-first tracking link, share it, and watch verified updates arrive.</p>
+            </div>
+            <button className="primary-action desktop-create" onClick={() => setShowCreate(true)}>
+              <Plus size={18} /> Create tracking link
+            </button>
+          </div>
+
+          <div className="metric-row">
+            <article className="metric-card">
+              <span className="metric-icon live"><Radio size={19} /></span>
+              <div><small>Live now</small><strong>{liveCount}</strong></div>
+              <span className="metric-trend">Foreground sessions</span>
+            </article>
+            <article className="metric-card">
+              <span className="metric-icon pending"><Clock3 size={19} /></span>
+              <div><small>Awaiting response</small><strong>{pendingCount}</strong></div>
+              <span className="metric-trend">Shared links</span>
+            </article>
+            <article className="metric-card">
+              <span className="metric-icon total"><Navigation size={19} /></span>
+              <div><small>Requests this cycle</small><strong>{billing?.usage?.requestsUsed ?? items.length}</strong></div>
+              <span className="metric-trend">{billing?.usage?.remaining ?? "—"} remaining</span>
+            </article>
+            <article className="metric-card">
+              <span className="metric-icon secure"><ShieldCheck size={19} /></span>
+              <div><small>Data retention</small><strong>{billing?.plan?.name === "Business" ? "30d" : "7d"}</strong></div>
+              <span className="metric-trend">Automatic cleanup</span>
+            </article>
+          </div>
+
+          {error && (
+            <div className="inline-alert" role="alert">
+              <AlertCircle size={19} />
+              <div><strong>Dispatch could not refresh</strong><span>{error}</span></div>
+              <button onClick={() => void load()}>Try again</button>
+            </div>
+          )}
+
+          <section className="dispatch-workbench" aria-label="Tracking requests">
+            <div className="request-panel">
+              <div className="panel-heading">
+                <div><h2>Tracking requests</h2><span>{items.length} total</span></div>
+                <button className="icon-button" onClick={() => void load()} aria-label="Refresh" disabled={refreshing}>
+                  <RefreshCw size={18} className={refreshing ? "is-spinning" : ""} />
+                </button>
+              </div>
+              <label className="search-field">
+                <Search size={17} aria-hidden="true" />
+                <span className="sr-only">Search requests</span>
+                <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search driver or vehicle" />
+              </label>
+
+              <div className="request-list">
+                {loading ? (
+                  Array.from({ length: 4 }).map((_, index) => <div className="request-skeleton" key={index} />)
+                ) : filtered.length ? (
+                  filtered.map((item) => (
+                    <button
+                      type="button"
+                      key={item.id}
+                      className={`request-row ${selected?.id === item.id ? "is-selected" : ""}`}
+                      onClick={() => setSelectedId(item.id)}
+                    >
+                      <span className={`request-avatar status-${item.status.toLowerCase()}`}>
+                        {item.driverName.slice(0, 1).toUpperCase()}
+                      </span>
+                      <span className="request-copy">
+                        <span><strong>{item.driverName}</strong><i className={`status-dot ${statusLabel(item, now).replaceAll(" ", "-")}`} /></span>
+                        <small>{item.vehicleLabel || item.title}</small>
+                        <em>{statusLabel(item, now)} · {ago(item.lastLocationAt || item.createdAt, now)}</em>
+                      </span>
+                      <ChevronRight size={17} />
+                    </button>
+                  ))
+                ) : (
+                  <div className="empty-list">
+                    <span><Link2 size={24} /></span>
+                    <strong>{query ? "No matching requests" : "Create your first tracking link"}</strong>
+                    <p>{query ? "Try another driver or vehicle name." : "Secure links take less than a minute to send."}</p>
+                    {!query && <button onClick={() => setShowCreate(true)}>Create link</button>}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="map-panel">
+              {selected ? (
+                <>
+                  <div className="map-toolbar">
+                    <div>
+                      <span className={`request-state-pill status-${selected.status.toLowerCase()}`}>
+                        <i /> {statusLabel(selected, now)}
+                      </span>
+                      <h2>{selected.driverName}</h2>
+                      <p>{selected.vehicleLabel || selected.title}</p>
+                    </div>
+                    <div className="map-actions">
+                      {selected.latestLocation && (
+                        <a
+                          className="secondary-action compact"
+                          href={`https://www.google.com/maps?q=${selected.latestLocation.latitude},${selected.latestLocation.longitude}`}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          Open map <ExternalLink size={16} />
+                        </a>
+                      )}
+                      {selected.status === "ACTIVE" && (
+                        <button className="secondary-action compact danger" onClick={() => void endRequest(selected, "COMPLETE")}>
+                          <Square size={15} /> End
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="map-canvas">
+                    {mapUrl ? (
+                      <iframe title={`${selected.driverName} latest location`} src={mapUrl} loading="lazy" referrerPolicy="no-referrer-when-downgrade" />
+                    ) : (
+                      <div className="map-waiting">
+                        <span className="map-pulse"><MapPin size={27} /></span>
+                        <strong>Waiting for a location</strong>
+                        <p>The map will appear as soon as {selected.driverName} starts sharing.</p>
+                      </div>
+                    )}
+                    <div className="map-attribution-badge">
+                      <Activity size={15} /> {selected.pingCount} verified update{selected.pingCount === 1 ? "" : "s"}
+                    </div>
+                  </div>
+                  <div className="location-detail">
+                    <div>
+                      <small>LAST UPDATE</small>
+                      <strong>{selected.latestLocation ? ago(selected.latestLocation.receivedAt, now) : "Waiting"}</strong>
+                    </div>
+                    <div>
+                      <small>ACCURACY</small>
+                      <strong>{accuracy(selected.latestLocation?.accuracy)}</strong>
+                    </div>
+                    <div>
+                      <small>SPEED</small>
+                      <strong>
+                        {selected.latestLocation?.speed != null
+                          ? `${Math.round(selected.latestLocation.speed * 3.6)} km/h`
+                          : "—"}
+                      </strong>
+                    </div>
+                    <div>
+                      <small>EXPIRES</small>
+                      <strong>{new Date(selected.expiresAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</strong>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="empty-map">
+                  <span><LocateFixed size={32} /></span>
+                  <h2>Your dispatch map is ready</h2>
+                  <p>Create a tracking link to see consented location updates here.</p>
+                  <button className="primary-action" onClick={() => setShowCreate(true)}><Plus size={18} /> New tracking link</button>
+                </div>
+              )}
+            </div>
+          </section>
+        </section>
+      </main>
+
+      {showCreate && (
+        <div className="modal-layer" role="presentation" onMouseDown={(event) => {
+          if (event.currentTarget === event.target) setShowCreate(false);
+        }}>
+          <section className="app-modal" role="dialog" aria-modal="true" aria-labelledby="create-title">
+            <div className="modal-heading">
+              <span className="modal-icon"><Link2 size={21} /></span>
+              <div><p className="eyebrow">SECURE REQUEST</p><h2 id="create-title">Create a tracking link</h2></div>
+              <button className="icon-button" onClick={() => setShowCreate(false)} aria-label="Close"><X size={19} /></button>
+            </div>
+            <div className="consent-note"><ShieldCheck size={18} /><p>The driver sees exactly who is requesting access and actively chooses when sharing starts.</p></div>
+            <form className="create-form" onSubmit={createRequest}>
+              <label>
+                <span>Driver or contact name</span>
+                <input required minLength={2} value={form.driverName} onChange={(event) => setForm({ ...form, driverName: event.target.value })} placeholder="e.g. Jordan Lee" autoFocus />
+              </label>
+              <div className="form-grid">
+                <label><span>Phone (optional)</span><input value={form.driverPhone} onChange={(event) => setForm({ ...form, driverPhone: event.target.value })} placeholder="+1 555 010 1200" /></label>
+                <label><span>Vehicle / unit</span><input value={form.vehicleLabel} onChange={(event) => setForm({ ...form, vehicleLabel: event.target.value })} placeholder="Van 24" /></label>
+              </div>
+              <label><span>Request label (optional)</span><input value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder="Friday delivery route" /></label>
+              <label>
+                <span>Link expires after</span>
+                <select value={form.expiresInHours} onChange={(event) => setForm({ ...form, expiresInHours: event.target.value })}>
+                  <option value="1">1 hour</option>
+                  <option value="4">4 hours</option>
+                  <option value="8">8 hours</option>
+                  <option value="24">24 hours</option>
+                  <option value="72">3 days</option>
+                  <option value="168">7 days</option>
+                </select>
+              </label>
+              {formError && <p className="form-error" role="alert"><AlertCircle size={16} /> {formError}</p>}
+              <div className="modal-actions">
+                <button className="secondary-action" type="button" onClick={() => setShowCreate(false)}>Cancel</button>
+                <button className="primary-action" disabled={creating} type="submit">
+                  {creating ? <LoaderCircle size={18} className="is-spinning" /> : <Link2 size={18} />}
+                  {creating ? "Creating…" : "Create secure link"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {createdLink && (
+        <div className="modal-layer">
+          <section className="app-modal success-modal" role="dialog" aria-modal="true" aria-labelledby="ready-title">
+            <span className="success-check"><Check size={28} /></span>
+            <p className="eyebrow">LINK READY</p>
+            <h2 id="ready-title">Send it to the driver.</h2>
+            <p>One request was counted against your plan. The link is private, expiring, and bound to this assignment.</p>
+            <label className="copy-field">
+              <span className="sr-only">Tracking link</span>
+              <input readOnly value={createdLink} />
+              <button onClick={copyLink}>{copied ? <Check size={18} /> : <Copy size={18} />}{copied ? "Copied" : "Copy"}</button>
+            </label>
+            <div className="share-guidance">
+              <Clipboard size={18} />
+              <span>Paste it into SMS, WhatsApp, email, or your dispatch message.</span>
+            </div>
+            <button className="primary-action full" onClick={() => { setCreatedLink(""); setShowCreate(false); }}>
+              View dispatch <ChevronRight size={18} />
+            </button>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}

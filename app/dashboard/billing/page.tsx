@@ -1,0 +1,27 @@
+import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import { getSession } from "@/lib/auth";
+import { WorkspaceFrame } from "@/components/workspace-frame";
+import { BillingClient } from "./billing-client";
+import "./billing.css";
+
+export const metadata: Metadata = {
+  title: "Billing & usage",
+  description: "Manage your Locate Now plan, usage, add-ons, and invoices.",
+  robots: { index: false, follow: false },
+};
+
+export const dynamic = "force-dynamic";
+
+export default async function BillingPage() {
+  const session = await getSession();
+  if (!session) redirect("/login");
+  if (session.role === "SUPER_ADMIN") redirect("/admin/billing");
+  if (session.role !== "COMPANY_ADMIN") redirect("/dashboard");
+
+  return (
+    <WorkspaceFrame user={session} active="billing">
+      <BillingClient />
+    </WorkspaceFrame>
+  );
+}

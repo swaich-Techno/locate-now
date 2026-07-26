@@ -1,0 +1,11 @@
+{
+  "name": "Locate Now Live Tracking",
+  "short_name": "Locate Now",
+  "description": "Secure, consent-first live location tracking for field teams.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f0fdfa",
+  "theme_color": "#0f766e",
+  "lang": "en",
+  "dir": "ltr"
+}

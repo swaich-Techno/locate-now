@@ -1,0 +1,111 @@
+.legal-shell {
+  min-height: 100svh;
+  padding: 38px 20px;
+  background: var(--primary-pale);
+}
+
+.legal-paper {
+  width: min(100%, 820px);
+  padding: clamp(26px, 6vw, 58px);
+  margin: auto;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow-md);
+}
+
+.legal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding-bottom: 28px;
+  margin-bottom: 38px;
+  border-bottom: 1px solid var(--line);
+}
+
+.legal-header a {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--primary-strong);
+  font-size: 0.72rem;
+  font-weight: 750;
+  text-decoration: none;
+}
+
+.legal-header a:first-child > span {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: var(--primary);
+  border-radius: 10px;
+}
+
+.legal-paper h1 {
+  max-width: 650px;
+  margin-bottom: 8px;
+  color: var(--ink-strong);
+  font-size: clamp(2.3rem, 6vw, 4rem);
+  line-height: 1.04;
+  letter-spacing: -0.06em;
+}
+
+.legal-updated {
+  color: var(--faint);
+  font-size: 0.65rem;
+}
+
+.legal-highlight {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 15px;
+  margin: 30px 0;
+  color: var(--primary-strong);
+  background: var(--primary-pale);
+  border: 1px solid #b9eee5;
+  border-radius: 10px;
+}
+
+.legal-highlight.is-warning {
+  color: var(--warning);
+  background: var(--warning-soft);
+  border-color: #fde68a;
+}
+
+.legal-highlight svg {
+  flex: 0 0 auto;
+}
+
+.legal-highlight p {
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.65;
+}
+
+.legal-paper section {
+  padding: 24px 0;
+  border-top: 1px solid var(--line);
+}
+
+.legal-paper section h2 {
+  margin-bottom: 8px;
+  color: var(--ink-strong);
+  font-size: 1rem;
+}
+
+.legal-paper section p {
+  margin-bottom: 0;
+  color: var(--muted);
+  font-size: 0.77rem;
+  line-height: 1.75;
+}
+
+@media (max-width: 600px) {
+  .legal-shell { padding: 0; background: #fff; }
+  .legal-paper { min-height: 100svh; border: 0; border-radius: 0; box-shadow: none; }
+}
