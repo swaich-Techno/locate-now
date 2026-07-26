@@ -43,7 +43,7 @@ export default function PrivacyPage() {
         </section>
         <section>
           <h2>Important test-release notice</h2>
-          <p>This page describes the implemented test application and is not a substitute for a jurisdiction-specific privacy policy, data-processing agreement, or legal review. Before public production use, B Socio should publish finalized controller/contact information and complete applicable regulatory review.</p>
+          <p>This page describes the implemented test application and is not a substitute for a jurisdiction-specific privacy policy, data-processing agreement, or legal review. Before public production use, the Locate Now operator should publish finalized controller/contact information and complete applicable regulatory review.</p>
         </section>
       </article>
     </main>

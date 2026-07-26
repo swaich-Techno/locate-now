@@ -43,7 +43,7 @@ export default function TermsPage() {
         </section>
         <section>
           <h2>Production review required</h2>
-          <p>These concise test terms are not final commercial terms. Before accepting real customers or payments, B Socio should publish legally reviewed terms covering support, refunds, service levels, privacy, acceptable use, liability, and governing law.</p>
+          <p>These concise test terms are not final commercial terms. Before accepting real customers or payments, the Locate Now operator should publish legally reviewed terms covering support, refunds, service levels, privacy, acceptable use, liability, and governing law.</p>
         </section>
       </article>
     </main>

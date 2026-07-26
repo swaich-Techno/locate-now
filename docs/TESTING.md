@@ -63,7 +63,7 @@ Test each scenario with test mode enabled:
 - Print an invoice and verify the tax-review notice is present.
 - Confirm Enterprise cannot be self-purchased.
 - Confirm dispatch users cannot access company billing.
-- Confirm only the B Socio super admin can access `/admin/billing`.
+- Confirm only the Locate Now platform admin can access `/admin/billing`.
 
 ## Responsive and accessibility
 

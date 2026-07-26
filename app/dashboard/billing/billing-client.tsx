@@ -298,10 +298,8 @@ export function BillingClient() {
 
   async function choosePlan(plan: Plan) {
     if (plan.enterprise) {
-      window.open(
-        "mailto:support@bsocio.com?subject=Locate%20Now%20Enterprise",
-        "_self",
-        "noopener,noreferrer",
+      setMessage(
+        "Enterprise subscriptions are activated manually by a Locate Now platform administrator.",
       );
       return;
     }

@@ -8,7 +8,7 @@ It creates secure, expiring tracking links, collects foreground browser geolocat
 
 - Company registration with a 14-day / 25-request free trial
 - Password authentication with bcrypt and signed HTTP-only session cookies
-- Company-admin, dispatcher, and B Socio super-admin roles
+- Company-admin, dispatcher, and Locate Now platform-admin roles
 - Cryptographically random tracking links stored as one-way hashes
 - Continuous foreground geolocation with an offline queue
 - Five-second dispatch polling and Google Maps links

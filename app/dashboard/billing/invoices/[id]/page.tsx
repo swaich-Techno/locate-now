@@ -69,7 +69,7 @@ export default async function InvoicePage({
         <header className="invoice-header">
           <div className="invoice-brand">
             <span><LocateFixed size={24} /></span>
-            <div><strong>Locate Now</strong><small>Subscription services by B Socio</small></div>
+            <div><strong>Locate Now</strong><small>Live location subscription services</small></div>
           </div>
           <div className="invoice-title"><FileText size={22} /><div><small>INVOICE</small><strong>{String(record.invoiceNumber)}</strong></div></div>
         </header>

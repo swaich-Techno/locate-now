@@ -793,7 +793,7 @@ export async function createCheckout(input: {
     throw new BillingError(
       409,
       "ENTERPRISE_APPROVAL_REQUIRED",
-      "Enterprise plans require B Socio super-admin approval.",
+      "Enterprise plans require Locate Now platform-admin approval.",
     );
   }
   if (
@@ -1991,7 +1991,7 @@ export async function manuallyActivateSubscription(input: {
     input.companyId,
     "SUBSCRIPTION_MANUALLY_ACTIVATED",
     `${plan.name} activated`,
-    `B Socio activated your subscription through ${input.expiryDate.toLocaleDateString()}.`,
+    `Locate Now activated your subscription through ${input.expiryDate.toLocaleDateString()}.`,
     identifier(subscription._id),
   );
   return subscription;

@@ -7,7 +7,7 @@ Locate Now defaults to `BILLING_TEST_MODE=true`. Simulated transactions are stor
 Before enabling Stripe:
 
 1. Create Stripe products and recurring monthly/annual prices for each enabled region/currency.
-2. Store the price IDs on the corresponding plan-price records from the B Socio super-admin plan editor.
+2. Store the price IDs on the corresponding plan-price records from the Locate Now platform-admin plan editor.
 3. Set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` in Vercel.
 4. Register `https://YOUR_DOMAIN/api/webhooks/stripe`.
 5. Subscribe to checkout completion, invoice payment success/failure, subscription updates/cancellation, and refund events supported by the handler.
