@@ -32,6 +32,7 @@ type Assignment = {
   driverName: string;
   vehicleLabel: string;
   companyName: string;
+  isTest: boolean;
   expiresAt: string;
   status: string;
 };
@@ -207,7 +208,18 @@ export function TrackingClient({ token }: { token: string }) {
       });
       const result = (await response.json()) as ApiEnvelope<{ delivered: boolean }>;
       if (!result.ok) {
-        if (response.status === 410 || response.status === 404) changeState("closed");
+        if (response.status === 410 || response.status === 404) {
+          if (watchRef.current !== null) {
+            navigator.geolocation.clearWatch(watchRef.current);
+            watchRef.current = null;
+          }
+          try {
+            localStorage.removeItem(queueKey);
+          } catch {
+            // The tracking watch is still stopped if storage is unavailable.
+          }
+          changeState("closed");
+        }
         throw new Error(result.error.message);
       }
       setSentCount((count) => count + 1);
@@ -221,7 +233,7 @@ export function TrackingClient({ token }: { token: string }) {
       setError(sendError instanceof Error ? sendError.message : "Could not deliver this update.");
       return false;
     }
-  }, [changeState, saveQueue, token]);
+  }, [changeState, queueKey, saveQueue, token]);
 
   const flushQueue = useCallback(async () => {
     if (!navigator.onLine) return;
@@ -229,10 +241,18 @@ export function TrackingClient({ token }: { token: string }) {
     if (!queue.length) return;
     const remaining: Reading[] = [];
     for (const payload of queue) {
-      if (!(await sendReading(payload, true))) remaining.push(payload);
+      const delivered = await sendReading(payload, true);
+      if (!delivered && stateRef.current !== "closed") {
+        remaining.push(payload);
+      }
+      if (stateRef.current === "closed") break;
     }
     try {
-      localStorage.setItem(queueKey, JSON.stringify(remaining));
+      if (stateRef.current === "closed") {
+        localStorage.removeItem(queueKey);
+      } else {
+        localStorage.setItem(queueKey, JSON.stringify(remaining));
+      }
     } catch {
       // Ignore unavailable storage.
     }
@@ -370,7 +390,19 @@ export function TrackingClient({ token }: { token: string }) {
 
         {assignment && (
           <div className="track-requester">
-            <p className="eyebrow">LIVE LOCATION REQUEST</p>
+            <div className="track-request-label">
+              <p className="eyebrow">
+                {assignment.isTest
+                  ? "SANDBOX LOCATION TEST"
+                  : "LIVE LOCATION REQUEST"}
+              </p>
+              {assignment.isTest ? (
+                <span className="track-test-pill">
+                  <Radio size={13} aria-hidden="true" />
+                  Test session
+                </span>
+              ) : null}
+            </div>
             <h1 id="track-title">{c.intro} <span>{assignment.companyName}</span></h1>
             <div className="track-assignment">
               <div><small>ASSIGNED TO</small><strong>{assignment.driverName}</strong></div>

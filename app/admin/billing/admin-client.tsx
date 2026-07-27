@@ -46,6 +46,7 @@ import {
   useMemo,
   useState,
 } from "react";
+import { AdminTestTrackingTool } from "./test-tracking-tool";
 
 type Identifier = string;
 type Dictionary<T> = Record<string, T>;
@@ -2356,6 +2357,10 @@ export function AdminBillingClient({
             <Settings2 size={18} aria-hidden="true" />
             Account operations
           </a>
+          <a href="#test-tracking" onClick={closeMobileNav}>
+            <MapPin size={18} aria-hidden="true" />
+            Test tracking
+          </a>
           <a href="/account/security" onClick={closeMobileNav}>
             <ShieldCheck size={18} aria-hidden="true" />
             Login security
@@ -2414,6 +2419,13 @@ export function AdminBillingClient({
             <h1>Billing control center</h1>
           </div>
           <div className="ln-admin-top-actions">
+            <a
+              className="ln-admin-button is-primary ln-admin-test-link-action"
+              href="#test-tracking"
+            >
+              <MapPin size={17} aria-hidden="true" />
+              Create test link
+            </a>
             <button
               type="button"
               className="ln-admin-button is-secondary"
@@ -2497,6 +2509,8 @@ export function AdminBillingClient({
             </div>
           </div>
         )}
+
+        <AdminTestTrackingTool />
 
         {initialLoading ? (
           <div className="ln-admin-loading" role="status">

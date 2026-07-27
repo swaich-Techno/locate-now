@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { dbConnect } from "@/lib/db";
+import { activeTrackingDeliveryMutation } from "@/lib/tracking-delivery";
 import {
   assertRateLimit,
   getClientIp,
@@ -86,6 +87,7 @@ export async function GET(
         driverName: record.driverName,
         vehicleLabel: record.vehicleLabel ?? "",
         companyName: company.name,
+        isTest: record.isTest,
         expiresAt: record.expiresAt,
         status: record.status,
       },
@@ -130,8 +132,9 @@ export async function POST(
     const expiresAt = new Date(
       now.getTime() + company.dataRetentionDays * 24 * 60 * 60 * 1_000,
     );
+    let createdPingId = "";
     try {
-      await LocationPing.create({
+      const ping = await LocationPing.create({
         companyId: record.companyId,
         trackingRequestId: record._id,
         deviceId: input.deviceId,
@@ -147,23 +150,27 @@ export async function POST(
         sequence: input.sequence ?? null,
         expiresAt,
       });
+      createdPingId = ping._id.toString();
     } catch (error) {
       if (!isMongoDuplicateKey(error)) throw error;
       return jsonSuccess({ delivered: true, duplicate: true, receivedAt: now });
     }
 
-    await TrackingRequest.updateOne(
-      { _id: record._id },
-      {
-        $set: {
-          status: "ACTIVE",
-          consentedAt: record.consentedAt ?? now,
-          firstLocationAt: record.firstLocationAt ?? now,
-          lastLocationAt: now,
-        },
-        $inc: { pingCount: 1 },
-      },
+    const mutation = activeTrackingDeliveryMutation(record, now);
+    const delivery = await TrackingRequest.updateOne(
+      mutation.filter,
+      mutation.update,
     );
+    if (delivery.modifiedCount !== 1) {
+      await LocationPing.deleteOne({ _id: createdPingId }).catch(
+        () => undefined,
+      );
+      throw new HttpError(
+        410,
+        "LINK_CLOSED",
+        "This tracking request has already ended.",
+      );
+    }
     return jsonSuccess({ delivered: true, receivedAt: now }, 201);
   } catch (error) {
     return handleRouteError(error);

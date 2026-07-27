@@ -107,6 +107,13 @@ async function companyContext(companyId: string) {
       "Company billing account not found.",
     );
   }
+  if (company.isTest) {
+    throw new BillingError(
+      409,
+      "TEST_COMPANY_BILLING_UNAVAILABLE",
+      "Billing operations are unavailable for the isolated tracking test workspace.",
+    );
+  }
 
   let profile = await CompanyBillingProfile.findOne({ companyId });
   if (!profile) {
@@ -2278,7 +2285,7 @@ export async function getAdminBillingCatalog() {
       PlanPrice.find({}).sort({ region: 1, currency: 1 }).lean(),
       Coupon.find({}).sort({ createdAt: -1 }).lean(),
       AddOnPack.find({}).sort({ currency: 1, requests: 1 }).lean(),
-      Company.find({})
+      Company.find({ isTest: { $ne: true } })
         .select("name countryCode billingEmail status")
         .sort({ name: 1 })
         .limit(500)
@@ -2327,16 +2334,17 @@ export async function getAdminBillingMetrics(filters: {
     if (filters.from) subscriptionFilter.createdAt.$gte = filters.from;
     if (filters.to) subscriptionFilter.createdAt.$lte = filters.to;
   }
-  if (filters.country) {
-    const companies = await Company.find({
-      countryCode: filters.country.toUpperCase(),
-    })
-      .select("_id")
-      .lean();
-    subscriptionFilter.companyId = {
-      $in: companies.map((company) => company._id),
-    };
-  }
+  const billingCompanies = await Company.find({
+    isTest: { $ne: true },
+    ...(filters.country
+      ? { countryCode: filters.country.toUpperCase() }
+      : {}),
+  })
+    .select("_id")
+    .lean();
+  subscriptionFilter.companyId = {
+    $in: billingCompanies.map((company) => company._id),
+  };
 
   const subscriptions = await Subscription.find(subscriptionFilter).lean();
   const companyIds = subscriptions.map(

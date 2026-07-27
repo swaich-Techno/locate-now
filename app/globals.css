@@ -2750,6 +2750,34 @@ p {
   padding: 30px 26px 22px;
 }
 
+.track-request-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 5px;
+}
+
+.track-request-label .eyebrow {
+  margin: 0;
+}
+
+.track-test-pill {
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  color: #155e75;
+  background: #ecfeff;
+  border: 1px solid #a5f3fc;
+  border-radius: 999px;
+  font-size: 0.58rem;
+  font-weight: 800;
+  letter-spacing: 0.025em;
+  white-space: nowrap;
+}
+
 .track-requester h1 {
   max-width: 580px;
   margin-bottom: 22px;

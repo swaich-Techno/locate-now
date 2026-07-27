@@ -66,6 +66,7 @@ export function TrackingShareCard({
         aria-label="QR code for the secure tracking link"
         className="tracking-qr"
         ref={qrContainer}
+        role="img"
       >
         <QRCodeSVG
           bgColor="#ffffff"

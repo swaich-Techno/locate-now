@@ -58,6 +58,7 @@ export interface CompanyRecord {
   name: string;
   slug: string;
   ownerId: Types.ObjectId;
+  isTest: boolean;
   billingEmail: string;
   countryCode: string;
   timeZone: string;
@@ -82,6 +83,7 @@ const companySchema = new Schema<CompanyRecord>(
       maxlength: 90,
     },
     ownerId: { type: objectId, ref: "User", required: true },
+    isTest: { type: Boolean, required: true, default: false },
     billingEmail: {
       type: String,
       required: true,
@@ -133,6 +135,7 @@ const companySchema = new Schema<CompanyRecord>(
 );
 companySchema.index({ slug: 1 }, { unique: true });
 companySchema.index({ ownerId: 1 }, { unique: true });
+companySchema.index({ isTest: 1, status: 1, createdAt: -1 });
 companySchema.index({ status: 1, createdAt: -1 });
 
 export interface UserRecord {
@@ -238,6 +241,7 @@ userSchema.index({ role: 1, createdAt: -1 });
 export interface TrackingRequestRecord {
   companyId: Types.ObjectId;
   createdById: Types.ObjectId;
+  isTest: boolean;
   publicId: string;
   accessTokenHash: string;
   title: string;
@@ -262,6 +266,7 @@ const trackingRequestSchema = new Schema<TrackingRequestRecord>(
   {
     companyId: { type: objectId, ref: "Company", required: true },
     createdById: { type: objectId, ref: "User", required: true },
+    isTest: { type: Boolean, required: true, default: false },
     publicId: {
       type: String,
       required: true,
@@ -299,6 +304,10 @@ trackingRequestSchema.index(
 );
 trackingRequestSchema.index({ companyId: 1, status: 1, updatedAt: -1 });
 trackingRequestSchema.index({ companyId: 1, createdById: 1, createdAt: -1 });
+trackingRequestSchema.index(
+  { companyId: 1, isTest: 1, status: 1, createdAt: -1 },
+  { name: "company_test_tracking_requests" },
+);
 trackingRequestSchema.index({ status: 1, expiresAt: 1 });
 
 export interface LocationPingRecord {
