@@ -24,6 +24,11 @@
   --shadow-sm: 0 1px 2px rgba(6, 47, 46, 0.05);
   --shadow-md: 0 10px 30px rgba(6, 47, 46, 0.08);
   --shadow-lg: 0 24px 70px rgba(6, 47, 46, 0.14);
+  --motion-fast: 160ms;
+  --motion-base: 220ms;
+  --motion-slow: 280ms;
+  --motion-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --motion-standard: cubic-bezier(0.2, 0, 0, 1);
 }
 
 * {
@@ -204,11 +209,11 @@ p {
   font-weight: 750;
   text-decoration: none;
   transition:
-    background-color 180ms ease,
-    border-color 180ms ease,
-    color 180ms ease,
-    box-shadow 180ms ease,
-    transform 120ms ease;
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    box-shadow var(--motion-base) var(--motion-standard),
+    transform var(--motion-fast) var(--motion-standard);
 }
 
 .ln-button:active,
@@ -279,16 +284,25 @@ p {
   border: 1px solid var(--line);
   border-radius: 10px;
   transition:
-    color 180ms ease,
-    background-color 180ms ease,
-    border-color 180ms ease,
-    transform 120ms ease;
+    color var(--motion-fast) ease,
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    transform var(--motion-fast) var(--motion-standard);
 }
 
 .icon-button:hover {
   color: var(--primary);
   background: var(--primary-pale);
   border-color: var(--line-strong);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ln-button:hover,
+  .primary-action:hover,
+  .secondary-action:hover,
+  .icon-button:hover {
+    transform: translateY(-1px);
+  }
 }
 
 /* Marketing site */
@@ -1072,6 +1086,9 @@ p {
   font-size: 0.73rem;
   font-weight: 650;
   text-decoration: none;
+  transition:
+    color var(--motion-fast) ease,
+    transform var(--motion-fast) var(--motion-standard);
 }
 
 .auth-story-content {
@@ -1309,6 +1326,122 @@ p {
   gap: 18px;
 }
 
+.auth-social {
+  display: grid;
+  gap: 13px;
+}
+
+.auth-social-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.auth-provider-button {
+  min-width: 0;
+  min-height: 48px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 9px;
+  padding: 9px 11px;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid #cadbd8;
+  border-radius: 9px;
+  font-size: 0.7rem;
+  font-weight: 750;
+  line-height: 1.2;
+  text-decoration: none;
+  transition:
+    border-color var(--motion-fast) var(--motion-standard),
+    box-shadow var(--motion-fast) var(--motion-standard),
+    transform var(--motion-fast) var(--motion-standard);
+}
+
+.auth-provider-button:hover {
+  border-color: #80aaa4;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.07);
+  transform: translateY(-1px);
+}
+
+.auth-provider-button:active {
+  transform: translateY(0) scale(0.985);
+}
+
+.auth-provider-button:focus-visible {
+  border-color: var(--primary);
+  outline: 3px solid rgba(15, 118, 110, 0.18);
+  outline-offset: 2px;
+}
+
+.auth-provider-button.is-disabled {
+  cursor: not-allowed;
+  opacity: 0.54;
+}
+
+.auth-provider-button.is-disabled:hover {
+  border-color: #cadbd8;
+  box-shadow: none;
+  transform: none;
+}
+
+.auth-provider-button small {
+  grid-column: 2;
+  color: var(--faint);
+  font-size: 0.56rem;
+  font-weight: 650;
+}
+
+.auth-provider-mark {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  grid-row: 1 / span 2;
+  place-items: center;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  font-weight: 850;
+}
+
+.auth-provider-mark.is-google {
+  color: #1a73e8;
+  background: #f8faff;
+  border: 1px solid #dbe7fd;
+}
+
+.auth-provider-mark.is-linkedin {
+  color: #fff;
+  background: #0a66c2;
+}
+
+.auth-social-setup {
+  margin: -2px 0 0;
+  color: var(--faint);
+  font-size: 0.62rem;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--faint);
+  font-size: 0.6rem;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  height: 1px;
+  flex: 1;
+  content: "";
+  background: var(--line);
+}
+
 .auth-field-row,
 .form-grid {
   display: grid;
@@ -1542,8 +1675,9 @@ p {
   font-weight: 680;
   text-decoration: none;
   transition:
-    color 180ms ease,
-    background-color 180ms ease;
+    color var(--motion-fast) ease,
+    background-color var(--motion-fast) ease,
+    transform var(--motion-fast) var(--motion-standard);
 }
 
 .app-nav a:hover {
@@ -1614,6 +1748,9 @@ p {
   border: 0;
   border-top: 1px solid var(--line);
   text-align: left;
+  transition:
+    background-color var(--motion-fast) ease,
+    transform var(--motion-fast) var(--motion-standard);
 }
 
 .sidebar-user > span:first-child {
@@ -1933,8 +2070,9 @@ p {
   border-radius: 9px;
   text-align: left;
   transition:
-    background-color 180ms ease,
-    border-color 180ms ease;
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    transform var(--motion-fast) var(--motion-standard);
 }
 
 .request-row:hover {
@@ -2398,6 +2536,72 @@ p {
   font-weight: 750;
 }
 
+.tracking-share-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  padding: 14px;
+  margin-bottom: 12px;
+  text-align: left;
+  background: var(--primary-pale);
+  border: 1px solid #b9eee5;
+  border-radius: 12px;
+}
+
+.tracking-qr {
+  width: 164px;
+  height: 164px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.tracking-qr svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.tracking-share-copy {
+  min-width: 0;
+  display: grid;
+  gap: 7px;
+}
+
+.tracking-share-copy > strong {
+  color: var(--ink-strong);
+  font-size: 0.76rem;
+}
+
+.tracking-share-copy > p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.64rem;
+  line-height: 1.5;
+}
+
+.tracking-share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.tracking-share-actions .secondary-action {
+  min-height: 44px;
+  padding-inline: 11px;
+  font-size: 0.68rem;
+}
+
+.tracking-share-status {
+  min-height: 1em;
+  color: var(--primary-strong);
+  font-size: 0.59rem;
+  font-weight: 650;
+}
+
 .share-guidance {
   display: flex;
   align-items: center;
@@ -2673,8 +2877,8 @@ p {
   border-radius: 10px;
   font-weight: 780;
   transition:
-    background-color 180ms ease,
-    transform 120ms ease;
+    background-color var(--motion-fast) ease,
+    transform var(--motion-fast) var(--motion-standard);
 }
 
 .track-primary:hover {
@@ -2706,6 +2910,9 @@ p {
   font-size: 0.68rem;
   font-weight: 750;
   text-decoration: none;
+  transition:
+    color var(--motion-fast) ease,
+    transform var(--motion-fast) var(--motion-standard);
 }
 
 .foreground-note {
@@ -2767,6 +2974,130 @@ p {
   font-size: 0.6rem;
   font-weight: 800;
   text-transform: uppercase;
+}
+
+/* Restrained motion system */
+
+@keyframes ln-motion-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ln-motion-settle {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 7px, 0) scale(0.985);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ln-motion-fade {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.ln-hero-copy,
+.auth-story-content,
+.auth-card,
+.workspace-heading,
+.dispatch-workbench,
+.track-card {
+  animation: ln-motion-rise var(--motion-slow) var(--motion-enter) both;
+}
+
+.ln-product-preview,
+.app-modal {
+  animation: ln-motion-settle var(--motion-slow) var(--motion-enter) both;
+}
+
+.ln-product-preview {
+  animation-delay: 50ms;
+}
+
+.auth-card {
+  animation-delay: 40ms;
+}
+
+.modal-layer,
+.nav-scrim {
+  animation: ln-motion-fade var(--motion-fast) ease-out both;
+}
+
+.metric-row > .metric-card {
+  animation: ln-motion-rise var(--motion-base) var(--motion-enter) both;
+}
+
+.metric-row > .metric-card:nth-child(2) {
+  animation-delay: 35ms;
+}
+
+.metric-row > .metric-card:nth-child(3) {
+  animation-delay: 70ms;
+}
+
+.metric-row > .metric-card:nth-child(4) {
+  animation-delay: 105ms;
+}
+
+.wp-metric-grid,
+.wp-data-card,
+.wp-settings-grid,
+.wp-security-card,
+.wp-form-card,
+.wp-credential-card,
+.wp-alert,
+.wp-success,
+.inline-alert {
+  animation: ln-motion-rise var(--motion-base) var(--motion-enter) both;
+}
+
+.sidebar-user:hover {
+  background: var(--primary-pale);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .app-nav a:hover,
+  .request-row:hover {
+    transform: translateX(2px);
+  }
+
+  .auth-back-link:hover,
+  .track-map-link:hover {
+    transform: translateY(-1px);
+  }
+}
+
+.ln-button:active,
+.primary-action:active,
+.secondary-action:active,
+.icon-button:active,
+.track-primary:active,
+.track-stop:active {
+  transform: scale(0.97);
+}
+
+.app-nav a:active,
+.sidebar-user:active,
+.request-row:active,
+.auth-back-link:active,
+.track-map-link:active {
+  transform: scale(0.985);
 }
 
 /* Responsive */
@@ -3108,9 +3439,26 @@ p {
     font-size: 2rem;
   }
 
+  .auth-social-grid {
+    grid-template-columns: 1fr;
+  }
+
   .auth-field-row,
   .form-grid {
     grid-template-columns: 1fr;
+  }
+
+  .tracking-share-card {
+    grid-template-columns: 1fr;
+    text-align: center;
+  }
+
+  .tracking-qr {
+    margin-inline: auto;
+  }
+
+  .tracking-share-actions > * {
+    flex: 1;
   }
 
   .app-topbar {
@@ -3320,14 +3668,42 @@ p {
 
 @media (prefers-reduced-motion: reduce) {
   html {
-    scroll-behavior: auto;
+    scroll-behavior: auto !important;
   }
 
   *,
   *::before,
   *::after {
+    scroll-behavior: auto !important;
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+  }
+
+  .ln-hero-copy,
+  .ln-product-preview,
+  .auth-story-content,
+  .auth-card,
+  .workspace-heading,
+  .metric-row > .metric-card,
+  .dispatch-workbench,
+  .track-card,
+  .modal-layer,
+  .app-modal,
+  .nav-scrim,
+  .wp-metric-grid,
+  .wp-data-card,
+  .wp-settings-grid,
+  .wp-security-card,
+  .wp-form-card,
+  .wp-credential-card,
+  .wp-alert,
+  .wp-success,
+  .inline-alert {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
   }
 }

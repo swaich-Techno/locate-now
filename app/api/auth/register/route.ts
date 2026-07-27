@@ -171,12 +171,13 @@ export async function POST(request: Request) {
       console.error("Registration audit log failed", error);
     });
 
-    await setSessionCookie(toSessionUser(user));
+    const session = toSessionUser(user, { method: "password" });
+    await setSessionCookie(session);
     createdCompanyId = null;
 
     return jsonSuccess(
       {
-        user: toSessionUser(user),
+        user: session,
         company: {
           id: company._id.toString(),
           name: company.name,

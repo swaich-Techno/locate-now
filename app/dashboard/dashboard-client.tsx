@@ -34,6 +34,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { TrackingShareCard } from "@/components/tracking-share-card";
 import type { SessionUser } from "@/lib/auth";
 
 type LatestLocation = {
@@ -531,6 +532,7 @@ export function DashboardClient({ user }: { user: SessionUser }) {
               <input readOnly value={createdLink} />
               <button onClick={copyLink}>{copied ? <Check size={18} /> : <Copy size={18} />}{copied ? "Copied" : "Copy"}</button>
             </label>
+            <TrackingShareCard url={createdLink} />
             <div className="share-guidance">
               <Clipboard size={18} />
               <span>Paste it into SMS, WhatsApp, email, or your dispatch message.</span>

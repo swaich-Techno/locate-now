@@ -8,8 +8,10 @@ It creates secure, expiring tracking links, collects foreground browser geolocat
 
 - Company registration with a 14-day / 25-request free trial
 - Password authentication with bcrypt and signed HTTP-only session cookies
+- Explicitly linked Google and LinkedIn OpenID Connect sign-in
 - Company-admin, dispatcher, and Locate Now platform-admin roles
 - Cryptographically random tracking links stored as one-way hashes
+- On-device QR generation, native share-sheet support, and QR download
 - Continuous foreground geolocation with an offline queue
 - Five-second dispatch polling and Google Maps links
 - Automatic plan-based location retention
@@ -49,6 +51,7 @@ Set at minimum:
 MONGODB_URI=mongodb+srv://...
 MONGODB_DB_NAME=locate_now
 AUTH_SECRET=a-random-value-with-at-least-32-characters
+OAUTH_TRANSACTION_SECRET=a-different-random-value-with-at-least-32-characters
 NEXT_PUBLIC_APP_URL=http://localhost:3000
 BILLING_TEST_MODE=true
 ```
@@ -60,6 +63,24 @@ npm run billing:seed
 ```
 
 Add `-- --samples` to create clearly labeled sample billing records for development.
+
+## Google and LinkedIn sign-in
+
+Social sign-in is credential-gated: the buttons become active only after the
+provider client ID/secret and `OAUTH_TRANSACTION_SECRET` are configured.
+Register each exact callback URL in the matching provider console:
+
+```text
+https://locate-now.vercel.app/api/auth/oauth/google/callback
+https://locate-now.vercel.app/api/auth/oauth/linkedin/callback
+```
+
+Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `LINKEDIN_CLIENT_ID`, and
+`LINKEDIN_CLIENT_SECRET` in Vercel, then redeploy. Existing users first log in
+with their password and connect the provider under **Settings → Sign-in
+methods**. Locate Now never attaches a provider based only on a matching email;
+the connection requires a recent authenticated session and the same verified
+email address.
 
 ## Quality gates
 

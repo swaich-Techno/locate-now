@@ -13,6 +13,7 @@ import {
   jsonSuccess,
   readJson,
 } from "@/lib/http";
+import { roleAwarePostLoginPath } from "@/lib/oauth";
 import { AuditLog } from "@/models";
 
 export const runtime = "nodejs";
@@ -22,6 +23,7 @@ const loginSchema = z
   .object({
     email: z.string().trim().toLowerCase().email().max(254),
     password: z.string().min(1).max(128),
+    next: z.string().max(500).optional(),
   })
   .strict();
 
@@ -35,7 +37,11 @@ export async function POST(request: Request) {
     });
     const input = await readJson(request, loginSchema);
     const user = await authenticateCredentials(input.email, input.password);
-    const session = toSessionUser(user);
+    const session = toSessionUser(user, { method: "password" });
+    const redirectTo = roleAwarePostLoginPath(
+      session.role,
+      input.next ?? null,
+    );
 
     await setSessionCookie(session);
     await AuditLog.create({
@@ -53,9 +59,8 @@ export async function POST(request: Request) {
       console.error("Login audit log failed", error);
     });
 
-    return jsonSuccess({ user: session });
+    return jsonSuccess({ user: session, redirectTo });
   } catch (error) {
     return handleRouteError(error);
   }
 }
-

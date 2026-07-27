@@ -14,6 +14,9 @@ import {
 type AuthMode = "login" | "signup";
 
 type ApiErrorPayload = {
+  data?: {
+    redirectTo?: string;
+  };
   error?: {
     message?: string;
   };
@@ -22,17 +25,43 @@ type ApiErrorPayload = {
 
 type AuthFormProps = {
   mode: AuthMode;
+  initialError?: string;
+  nextPath?: string;
+  socialProviders?: {
+    google: boolean;
+    linkedin: boolean;
+  };
 };
 
 function getErrorMessage(payload: ApiErrorPayload | null, fallback: string) {
   return payload?.error?.message ?? payload?.message ?? fallback;
 }
 
-export function AuthForm({ mode }: AuthFormProps) {
+function ProviderMark({
+  provider,
+}: {
+  provider: "google" | "linkedin";
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`auth-provider-mark is-${provider}`}
+    >
+      {provider === "google" ? "G" : "in"}
+    </span>
+  );
+}
+
+export function AuthForm({
+  mode,
+  initialError = "",
+  nextPath = "/dashboard",
+  socialProviders,
+}: AuthFormProps) {
   const isSignup = mode === "signup";
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(initialError);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -63,7 +92,7 @@ export function AuthForm({ mode }: AuthFormProps) {
           acceptTerms: true,
           acceptPrivacy: true,
         }
-      : { email, password };
+      : { email, password, next: nextPath };
 
     setError("");
     setIsSubmitting(true);
@@ -93,7 +122,8 @@ export function AuthForm({ mode }: AuthFormProps) {
         );
       }
 
-      window.location.href = "/dashboard";
+      window.location.href =
+        result?.data?.redirectTo ?? "/dashboard";
     } catch (requestError) {
       setError(
         requestError instanceof Error
@@ -106,6 +136,56 @@ export function AuthForm({ mode }: AuthFormProps) {
 
   return (
     <form className="auth-form" onSubmit={handleSubmit}>
+      {!isSignup && socialProviders && (
+        <div className="auth-social">
+          <div className="auth-social-grid">
+            {(["google", "linkedin"] as const).map((provider) => {
+              const label =
+                provider === "google" ? "Google" : "LinkedIn";
+              const content = (
+                <>
+                  <ProviderMark provider={provider} />
+                  <span>Continue with {label}</span>
+                  {!socialProviders[provider] && (
+                    <small>Needs setup</small>
+                  )}
+                </>
+              );
+              return socialProviders[provider] ? (
+                <a
+                  className="auth-provider-button"
+                  href={`/api/auth/oauth/${provider}/start?next=${encodeURIComponent(
+                    nextPath,
+                  )}`}
+                  key={provider}
+                >
+                  {content}
+                </a>
+              ) : (
+                <span
+                  aria-disabled="true"
+                  className="auth-provider-button is-disabled"
+                  key={provider}
+                  title={`${label} OAuth credentials are not configured yet.`}
+                >
+                  {content}
+                </span>
+              );
+            })}
+          </div>
+          {!socialProviders.google &&
+            !socialProviders.linkedin && (
+              <p className="auth-social-setup">
+                Social sign-in is ready and activates when provider
+                credentials are added.
+              </p>
+            )}
+          <div className="auth-divider">
+            <span>or use your password</span>
+          </div>
+        </div>
+      )}
+
       {isSignup && (
         <div className="auth-field-row">
           <label className="auth-field">

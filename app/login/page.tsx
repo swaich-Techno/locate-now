@@ -10,13 +10,40 @@ import {
 } from "lucide-react";
 import { AuthForm } from "@/components/auth-form";
 import { Brand } from "@/components/brand";
+import {
+  getOAuthProviderAvailability,
+  oauthErrorMessage,
+  sanitizeReturnTo,
+} from "@/lib/oauth";
 
 export const metadata: Metadata = {
   title: "Log in | Locate Now",
   description: "Log in to your Locate Now live location workspace.",
 };
 
-export default function LoginPage() {
+export const dynamic = "force-dynamic";
+
+type LoginPageProps = {
+  searchParams: Promise<{
+    next?: string | string[];
+    oauth_error?: string | string[];
+  }>;
+};
+
+function firstQueryValue(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+export default async function LoginPage({
+  searchParams,
+}: LoginPageProps) {
+  const query = await searchParams;
+  const nextPath = sanitizeReturnTo(firstQueryValue(query.next) ?? null);
+  const initialError = oauthErrorMessage(
+    firstQueryValue(query.oauth_error),
+  );
+  const socialProviders = getOAuthProviderAvailability();
+
   return (
     <main className="auth-shell">
       <section className="auth-story" aria-labelledby="auth-story-title">
@@ -98,7 +125,12 @@ export default function LoginPage() {
           <p className="auth-intro">
             Enter your account details to continue to your live dashboard.
           </p>
-          <AuthForm mode="login" />
+          <AuthForm
+            initialError={initialError}
+            mode="login"
+            nextPath={nextPath}
+            socialProviders={socialProviders}
+          />
         </div>
         <p className="auth-security-note">
           <ShieldCheck aria-hidden="true" size={15} />

@@ -1,4 +1,8 @@
-import { timingSafeEqual } from "node:crypto";
+import {
+  createHash,
+  randomBytes,
+  timingSafeEqual,
+} from "node:crypto";
 import bcrypt from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
@@ -19,6 +23,8 @@ const DEFAULT_SESSION_SECONDS = 7 * 24 * 60 * 60;
 
 export const COMPANY_ROLES = ["COMPANY_ADMIN", "DISPATCH"] as const;
 
+export type AuthMethod = "password" | "oauth";
+
 export interface SessionUser {
   id: string;
   companyId?: string;
@@ -26,6 +32,9 @@ export interface SessionUser {
   email: string;
   role: UserRole;
   sessionVersion: number;
+  authMethod: AuthMethod;
+  authenticatedAt: number;
+  sessionId: string;
 }
 
 export interface AuthContext extends SessionUser {
@@ -119,7 +128,14 @@ export async function startCompanyTrial(
   return true;
 }
 
-export function toSessionUser(user: UserDocument): SessionUser {
+export function toSessionUser(
+  user: UserDocument,
+  authentication: {
+    method?: AuthMethod;
+    authenticatedAt?: number;
+    sessionId?: string;
+  } = {},
+): SessionUser {
   return {
     id: user._id.toString(),
     companyId: user.companyId?.toString() || undefined,
@@ -127,6 +143,11 @@ export function toSessionUser(user: UserDocument): SessionUser {
     email: user.email,
     role: user.role,
     sessionVersion: user.sessionVersion,
+    authMethod: authentication.method ?? "password",
+    authenticatedAt: authentication.authenticatedAt ?? Date.now(),
+    sessionId:
+      authentication.sessionId ??
+      randomBytes(16).toString("base64url"),
   };
 }
 
@@ -138,11 +159,14 @@ export async function signSession(user: SessionUser): Promise<string> {
     name: user.fullName,
     role: user.role,
     sessionVersion: user.sessionVersion,
+    authMethod: user.authMethod,
+    authTime: user.authenticatedAt,
   })
     .setProtectedHeader({ alg: "HS256", typ: "JWT" })
     .setSubject(user.id)
     .setIssuer(SESSION_ISSUER)
     .setAudience(SESSION_AUDIENCE)
+    .setJti(user.sessionId)
     .setIssuedAt()
     .setExpirationTime(`${ttlSeconds}s`)
     .sign(secret);
@@ -166,6 +190,22 @@ export async function verifySessionToken(token: string): Promise<SessionUser> {
     throw new Error("Invalid session claims.");
   }
 
+  const authMethod: AuthMethod =
+    payload.authMethod === "oauth" ? "oauth" : "password";
+  const authenticatedAt =
+    typeof payload.authTime === "number"
+      ? payload.authTime
+      : typeof payload.iat === "number"
+        ? payload.iat * 1_000
+        : 0;
+  if (!Number.isFinite(authenticatedAt) || authenticatedAt <= 0) {
+    throw new Error("Invalid authentication time.");
+  }
+  const sessionId =
+    typeof payload.jti === "string" && payload.jti
+      ? payload.jti
+      : createHash("sha256").update(token).digest("base64url");
+
   return {
     id: payload.sub,
     companyId:
@@ -174,6 +214,9 @@ export async function verifySessionToken(token: string): Promise<SessionUser> {
     email: payload.email,
     role: payload.role,
     sessionVersion: payload.sessionVersion,
+    authMethod,
+    authenticatedAt,
+    sessionId,
   };
 }
 
@@ -295,7 +338,11 @@ export async function requireSession(
     }
   }
 
-  const current = toSessionUser(user);
+  const current = toSessionUser(user, {
+    method: session.authMethod,
+    authenticatedAt: session.authenticatedAt,
+    sessionId: session.sessionId,
+  });
   return {
     ...current,
     isSuperAdmin: current.role === "SUPER_ADMIN",

@@ -8,6 +8,7 @@ import {
   CreditCard,
   Eye,
   Fingerprint,
+  KeyRound,
   LockKeyhole,
   Palette,
   RadioTower,
@@ -18,6 +19,12 @@ import {
 import { WorkspaceFrame } from "@/components/workspace-frame";
 import { getSession } from "@/lib/auth";
 import { getBillingSummary } from "@/lib/billing/service";
+import { dbConnect } from "@/lib/db";
+import {
+  getOAuthProviderAvailability,
+  oauthErrorMessage,
+} from "@/lib/oauth";
+import { OAuthIdentity } from "@/models";
 import "../../workspace-pages.css";
 
 export const metadata: Metadata = {
@@ -34,7 +41,21 @@ function readableRole(role: string) {
   return role;
 }
 
-export default async function SettingsPage() {
+type SettingsPageProps = {
+  searchParams: Promise<{
+    oauth?: string | string[];
+    oauth_error?: string | string[];
+    provider?: string | string[];
+  }>;
+};
+
+function firstQueryValue(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+export default async function SettingsPage({
+  searchParams,
+}: SettingsPageProps) {
   const session = await getSession();
   if (!session) redirect("/login");
   if (session.role === "SUPER_ADMIN") redirect("/admin/billing");
@@ -52,6 +73,27 @@ export default async function SettingsPage() {
   const retentionDays = billing ? Number(billing.limits.retentionDays) : null;
   const featureFlags = billing?.plan.featureFlags ?? {};
   const customBranding = featureFlags.custom_branding === true;
+  const query = await searchParams;
+  const oauthError = oauthErrorMessage(
+    firstQueryValue(query.oauth_error),
+  );
+  const oauthLinked = firstQueryValue(query.oauth) === "linked";
+  const linkedProvider = firstQueryValue(query.provider);
+  const socialProviders = getOAuthProviderAvailability();
+  const linkedProviders = new Set<string>();
+  try {
+    await dbConnect();
+    const identities = await OAuthIdentity.find({
+      userId: session.id,
+    })
+      .select("provider")
+      .lean();
+    for (const identity of identities) {
+      linkedProviders.add(identity.provider);
+    }
+  } catch {
+    // Settings still renders while the database is temporarily unavailable.
+  }
 
   return (
     <WorkspaceFrame active="settings" user={session}>
@@ -84,6 +126,42 @@ export default async function SettingsPage() {
             Ready
           </span>
         </div>
+
+        {(oauthError || oauthLinked) && (
+          <div
+            className={`wp-oauth-notice ${
+              oauthLinked ? "is-success" : "is-error"
+            }`}
+            role={oauthError ? "alert" : "status"}
+          >
+            <KeyRound aria-hidden="true" size={19} />
+            <div>
+              <strong>
+                {oauthLinked
+                  ? `${
+                      linkedProvider === "linkedin"
+                        ? "LinkedIn"
+                        : "Google"
+                    } connected`
+                  : "Social account not connected"}
+              </strong>
+              <p>
+                {oauthLinked
+                  ? "You can use this provider the next time you log in."
+                  : oauthError}
+              </p>
+            </div>
+            {firstQueryValue(query.oauth_error) ===
+              "reauth_required" && (
+              <Link
+                className="secondary-action compact"
+                href="/login?next=%2Fdashboard%2Fsettings"
+              >
+                Log in again
+              </Link>
+            )}
+          </div>
+        )}
 
         <div className="wp-settings-grid">
           <article className="wp-settings-card">
@@ -125,6 +203,70 @@ export default async function SettingsPage() {
             <p className="wp-card-note">
               Company identity changes require verified administrator support and
               are not editable from this screen.
+            </p>
+          </article>
+
+          <article className="wp-settings-card">
+            <div className="wp-settings-heading">
+              <span>
+                <KeyRound aria-hidden="true" size={20} />
+              </span>
+              <div>
+                <p className="eyebrow">SIGN-IN METHODS</p>
+                <h2>Social account connections</h2>
+              </div>
+            </div>
+            <div className="wp-oauth-connections">
+              {(["google", "linkedin"] as const).map((provider) => {
+                const label =
+                  provider === "google" ? "Google" : "LinkedIn";
+                const linked = linkedProviders.has(provider);
+                const available = socialProviders[provider];
+                return (
+                  <div className="wp-oauth-provider" key={provider}>
+                    <span
+                      aria-hidden="true"
+                      className={`auth-provider-mark is-${provider}`}
+                    >
+                      {provider === "google" ? "G" : "in"}
+                    </span>
+                    <span>
+                      <strong>{label}</strong>
+                      <small>
+                        {linked
+                          ? "Connected"
+                          : available
+                            ? "Ready to connect"
+                            : "Provider keys required"}
+                      </small>
+                    </span>
+                    {linked ? (
+                      <span className="wp-oauth-status">
+                        <i aria-hidden="true" />
+                        Active
+                      </span>
+                    ) : available ? (
+                      <a
+                        className="secondary-action compact"
+                        href={`/api/auth/oauth/${provider}/start?intent=link&next=%2Fdashboard%2Fsettings`}
+                      >
+                        Connect
+                      </a>
+                    ) : (
+                      <span
+                        aria-disabled="true"
+                        className="secondary-action compact is-disabled"
+                      >
+                        Needs setup
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <p className="wp-card-note">
+              For your protection, connect a provider with the same
+              verified email as this account. A recent login is required.
             </p>
           </article>
 
