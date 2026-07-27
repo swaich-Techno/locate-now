@@ -60,7 +60,7 @@ describe("Locate Now subscription and billing model", () => {
     ).toBe(true);
   });
 
-  it("2. enforces the twenty-five-request trial limit", () => {
+  it("2. enforces the ten-request trial limit", () => {
     const lifecycle = {
       status: "TRIALING" as const,
       currentPeriodEnd: addDays(now, 14),
@@ -70,8 +70,8 @@ describe("Locate Now subscription and billing model", () => {
       canConsumeRequest({
         lifecycle,
         usage: {
-          includedRequests: 25,
-          requestsUsed: 24,
+          includedRequests: 10,
+          requestsUsed: 9,
           addOnRequests: 0,
           manualAdjustment: 0,
         },
@@ -85,8 +85,8 @@ describe("Locate Now subscription and billing model", () => {
       canConsumeRequest({
         lifecycle,
         usage: {
-          includedRequests: 25,
-          requestsUsed: 25,
+          includedRequests: 10,
+          requestsUsed: 10,
           addOnRequests: 0,
           manualAdjustment: 0,
         },

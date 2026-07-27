@@ -44,7 +44,7 @@ const metrics = [
   { value: "No app", label: "browser-based sharing", icon: Users },
   { value: "5 sec", label: "dispatch refresh", icon: Signal },
   { value: "14 days", label: "free trial period", icon: Clock3 },
-  { value: "25 links", label: "included in trial", icon: Globe2 },
+  { value: "10 links", label: "included in trial", icon: Globe2 },
 ];
 
 const steps = [

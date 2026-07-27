@@ -5,11 +5,18 @@ import Link from "next/link";
 import {
   ArrowRight,
   Check,
+  CircleCheck,
   Eye,
   EyeOff,
   LoaderCircle,
   LockKeyhole,
 } from "lucide-react";
+import {
+  COUNTRY_OPTIONS_LAUNCH_FIRST,
+  LAUNCH_MARKETS,
+  getCountryName,
+  getLaunchMarket,
+} from "@/lib/countries";
 
 type AuthMode = "login" | "signup";
 
@@ -34,6 +41,10 @@ type AuthFormProps = {
     linkedin: boolean;
   };
 };
+
+const otherCountryOptions = COUNTRY_OPTIONS_LAUNCH_FIRST.filter(
+  ({ code }) => !getLaunchMarket(code),
+);
 
 function getErrorMessage(payload: ApiErrorPayload | null, fallback: string) {
   return payload?.error?.message ?? payload?.message ?? fallback;
@@ -66,8 +77,11 @@ export function AuthForm({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState(initialError);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [countryCode, setCountryCode] = useState("");
   const [twoFactorStage, setTwoFactorStage] =
     useState(!isSignup && initialTwoFactor);
+  const selectedLaunchMarket = getLaunchMarket(countryCode);
+  const selectedCountryName = getCountryName(countryCode);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -90,7 +104,9 @@ export function AuthForm({
           fullName: String(data.get("fullName") ?? "").trim(),
           email,
           password,
-          countryCode: "US",
+          countryCode: String(data.get("countryCode") ?? "")
+            .trim()
+            .toUpperCase(),
           timeZone:
             Intl.DateTimeFormat().resolvedOptions().timeZone ||
             "America/Los_Angeles",
@@ -341,6 +357,60 @@ export function AuthForm({
             />
           </label>
         </div>
+      )}
+
+      {isSignup && (
+        <label className="auth-field">
+          <span>Country</span>
+          <select
+            aria-describedby="country-help"
+            autoComplete="country"
+            name="countryCode"
+            onChange={(event) => setCountryCode(event.target.value)}
+            required
+            value={countryCode}
+          >
+            <option disabled value="">
+              Select your country
+            </option>
+            <optgroup label="Available now">
+              {LAUNCH_MARKETS.map((market) => (
+                <option key={market.code} value={market.code}>
+                  {market.name} · {market.currency}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="All other countries">
+              {otherCountryOptions.map((country) => (
+                <option key={country.code} value={country.code}>
+                  {country.name}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+          <span
+            aria-live="polite"
+            className={`auth-country-helper${
+              selectedLaunchMarket ? " is-supported" : ""
+            }`}
+            id="country-help"
+          >
+            {selectedLaunchMarket ? (
+              <>
+                <CircleCheck aria-hidden="true" size={15} />
+                Prices are localized and billed in{" "}
+                {selectedLaunchMarket.currency}.
+              </>
+            ) : selectedCountryName ? (
+              <>
+                {selectedCountryName} is available for the free trial. Paid
+                plans are coming soon in this market.
+              </>
+            ) : (
+              "Select your country to see your billing currency."
+            )}
+          </span>
+        </label>
       )}
 
       <label className="auth-field">

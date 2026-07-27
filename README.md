@@ -6,7 +6,7 @@ It creates secure, expiring tracking links, collects foreground browser geolocat
 
 ## Included
 
-- Company registration with a 14-day / 25-request free trial
+- Company registration with a 14-day / 10-request free trial
 - Password authentication with bcrypt and signed HTTP-only session cookies
 - Authenticator-app two-factor authentication with encrypted secrets,
   replay protection, and one-time recovery codes
@@ -20,7 +20,8 @@ It creates secure, expiring tracking links, collects foreground browser geolocat
 - Automatic plan-based location retention
 - Team and branch limits enforced on server APIs
 - Starter, Business, Professional, and manual Enterprise plans
-- Monthly and annual regional prices in INR, USD, CAD, GBP, EUR, and AED
+- Full ISO country selection with localized paid launch pricing for India
+  (INR), Canada (CAD), and the United States (USD)
 - Test-mode checkout, coupons, add-ons, upgrade, scheduled downgrade, cancellation, reactivation, payment-failure/grace states, invoices, offline payments, manual subscriptions, usage adjustments, and billing analytics
 - Stripe and Razorpay provider abstractions with signed, idempotent webhook processing
 - Printable invoice pages and explicit tax-review notices
@@ -112,8 +113,9 @@ npm run build
 
 ## Quick end-to-end test
 
-1. Open `/signup` and create a company account.
-2. Confirm Billing shows `Free Trial`, 25 included requests, and test-payment mode.
+1. Open `/signup`, choose a country, and create a company account. Test India,
+   Canada, and the United States separately to verify INR, CAD, and USD.
+2. Confirm Billing shows `Free Trial`, 10 included requests, and test-payment mode.
 3. From `/dashboard`, create a tracking link.
 4. Open the link on a phone over HTTPS.
 5. Tap **Start live sharing**, allow precise location, and keep the page open.

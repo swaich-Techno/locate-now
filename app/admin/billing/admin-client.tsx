@@ -43,9 +43,18 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
-  useMemo,
   useState,
 } from "react";
+import {
+  COUNTRIES,
+  LAUNCH_MARKETS,
+  getCountryName,
+  getLaunchMarket,
+} from "@/lib/countries";
+import {
+  countryToBillingRegion,
+  defaultCurrencyForRegion,
+} from "@/lib/billing/domain";
 import { AdminTestTrackingTool } from "./test-tracking-tool";
 
 type Identifier = string;
@@ -101,9 +110,11 @@ type Company = {
   _id: Identifier;
   name: string;
   countryCode: string;
+  countryName?: string;
   billingEmail: string;
   status: string;
   billingRegion: BillingRegion;
+  billingCurrency?: Currency;
 };
 
 type Coupon = {
@@ -210,16 +221,14 @@ type RunAction = (
 const CURRENCIES = ["INR", "USD", "CAD", "GBP", "EUR", "AED"] as const;
 type Currency = (typeof CURRENCIES)[number];
 
-const BILLING_REGIONS = [
-  "INDIA",
-  "UNITED_STATES",
-  "CANADA",
-  "UNITED_KINGDOM",
-  "EUROPE",
-  "MIDDLE_EAST",
-  "OTHER",
-] as const;
-type BillingRegion = (typeof BILLING_REGIONS)[number];
+type BillingRegion =
+  | "INDIA"
+  | "UNITED_STATES"
+  | "CANADA"
+  | "UNITED_KINGDOM"
+  | "EUROPE"
+  | "MIDDLE_EAST"
+  | "OTHER";
 
 const SUBSCRIPTION_STATUSES = [
   "TRIALING",
@@ -575,7 +584,10 @@ function CompanySelect({
       <option value="">Select a company</option>
       {companies.map((company) => (
         <option key={company._id} value={company._id}>
-          {company.name} · {company.countryCode}
+          {company.name} ·{" "}
+          {company.countryName ??
+            getCountryName(company.countryCode) ??
+            company.countryCode}
         </option>
       ))}
     </select>
@@ -990,9 +1002,11 @@ function PlanEditorForm({
       <fieldset className="ln-admin-fieldset">
         <legend>Regional pricing</legend>
         <p>
-          Amounts are stored in the smallest configured display unit. Tax
+          Amounts are stored in the major currency unit (for example, USD 9
+          or INR 499). Tax
           inclusion is a presentation setting, not a tax-compliance
-          certification.
+          certification. Changing an amount requires a new matching provider
+          price or plan ID; unchanged IDs are cleared to prevent stale charges.
         </p>
         {draft.prices.length === 0 ? (
           <div className="ln-admin-empty is-compact">
@@ -1924,16 +1938,6 @@ function UsageAdjustmentForm({
   );
 }
 
-const REGION_CURRENCY: Record<BillingRegion, Currency> = {
-  INDIA: "INR",
-  UNITED_STATES: "USD",
-  CANADA: "CAD",
-  UNITED_KINGDOM: "GBP",
-  EUROPE: "EUR",
-  MIDDLE_EAST: "AED",
-  OTHER: "USD",
-};
-
 function CompanyProfileForm({
   companies,
   busy,
@@ -1945,20 +1949,19 @@ function CompanyProfileForm({
 }) {
   const [companyId, setCompanyId] = useState("");
   const selected = companies.find((company) => company._id === companyId);
-  const [region, setRegion] = useState<BillingRegion>("UNITED_STATES");
-  const [currency, setCurrency] = useState<Currency>("USD");
+  const [countryCode, setCountryCode] = useState("");
+  const launchMarket = getLaunchMarket(countryCode);
+  const derivedRegion = countryCode
+    ? (countryToBillingRegion(countryCode) as BillingRegion)
+    : "OTHER";
+  const derivedCurrency = countryCode
+    ? (defaultCurrencyForRegion(derivedRegion) as Currency)
+    : "USD";
 
   const selectCompany = (value: string) => {
     setCompanyId(value);
     const company = companies.find((candidate) => candidate._id === value);
-    const nextRegion = company?.billingRegion ?? "UNITED_STATES";
-    setRegion(nextRegion);
-    setCurrency(REGION_CURRENCY[nextRegion]);
-  };
-
-  const changeRegion = (value: BillingRegion) => {
-    setRegion(value);
-    setCurrency(REGION_CURRENCY[value]);
+    setCountryCode(company?.countryCode ?? "");
   };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -1973,8 +1976,7 @@ function CompanyProfileForm({
           method: "POST",
           body: JSON.stringify({
             companyId,
-            region,
-            currency,
+            countryCode,
             billingAddress: optionalString(data, "billingAddress"),
             taxIdentificationNumber: optionalString(
               data,
@@ -1996,8 +1998,9 @@ function CompanyProfileForm({
       <div className="ln-admin-callout is-warning">
         <AlertTriangle size={19} aria-hidden="true" />
         <p>
-          Region assignment controls catalog currency. It does not determine
-          legal tax nexus or certify invoices as locally compliant.
+          Billing country controls catalog region and currency. Existing
+          payments and invoices retain their original currency; an active paid
+          subscription must be migrated before its currency can change.
         </p>
       </div>
       <div className="ln-admin-form-grid">
@@ -2008,33 +2011,50 @@ function CompanyProfileForm({
             onChange={selectCompany}
           />
         </Field>
-        <Field label="Billing region">
+        <Field label="Billing country">
           <select
-            name="region"
-            value={region}
-            onChange={(event) =>
-              changeRegion(event.currentTarget.value as BillingRegion)
-            }
+            name="countryCode"
+            value={countryCode}
+            onChange={(event) => setCountryCode(event.currentTarget.value)}
+            required
           >
-            {BILLING_REGIONS.map((item) => (
-              <option key={item} value={item}>
-                {titleCase(item)}
-              </option>
-            ))}
+            <option value="" disabled>
+              Select a country
+            </option>
+            <optgroup label="Local pricing available">
+              {LAUNCH_MARKETS.map((market) => (
+                <option key={market.code} value={market.code}>
+                  {market.name}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="All other countries">
+              {COUNTRIES.filter(
+                (country) =>
+                  !LAUNCH_MARKETS.some(
+                    (market) => market.code === country.code,
+                  ),
+              ).map((country) => (
+                <option key={country.code} value={country.code}>
+                  {country.name}
+                </option>
+              ))}
+            </optgroup>
           </select>
         </Field>
-        <Field label="Assigned currency">
-          <select
-            name="currency"
-            value={currency}
-            onChange={(event) =>
-              setCurrency(event.currentTarget.value as Currency)
-            }
-          >
-            {CURRENCIES.map((item) => (
-              <option key={item}>{item}</option>
-            ))}
-          </select>
+        <Field label="Derived billing region">
+          <input
+            aria-readonly="true"
+            readOnly
+            value={countryCode ? titleCase(derivedRegion) : "Select a country"}
+          />
+        </Field>
+        <Field label="Derived currency">
+          <input
+            aria-readonly="true"
+            readOnly
+            value={countryCode ? derivedCurrency : "Select a country"}
+          />
         </Field>
         <Field label="Tax review status">
           <select name="taxReviewStatus" defaultValue="">
@@ -2059,11 +2079,15 @@ function CompanyProfileForm({
       </div>
       {selected ? (
         <p className="ln-admin-context-note">
-          Current catalog assignment: {titleCase(selected.billingRegion)} ·{" "}
-          {selected.countryCode}
+          {launchMarket
+            ? `New catalog assignment: ${getCountryName(countryCode)} · ${derivedCurrency}`
+            : `${getCountryName(countryCode) ?? countryCode} can use the free trial; paid plans are not launched in this market yet.`}
         </p>
       ) : null}
-      <button className="ln-admin-button is-primary" disabled={busy}>
+      <button
+        className="ln-admin-button is-primary"
+        disabled={busy || !companyId || !countryCode}
+      >
         {busy ? (
           <InlineLoader label="Updating" />
         ) : (
@@ -2247,7 +2271,7 @@ export function AdminBillingClient({
   const seedDefaults = async () => {
     if (
       !window.confirm(
-        "Seed or reconcile the default billing catalog? Existing records are updated by code where supported.",
+        "Reconcile the default billing catalog? This updates launch prices, add-on packs, and current free-trial allowances.",
       )
     ) {
       return;
@@ -2284,13 +2308,6 @@ export function AdminBillingClient({
     );
   };
 
-  const countries = useMemo(
-    () =>
-      [...new Set((catalog?.companies ?? []).map((item) => item.countryCode))]
-        .filter(Boolean)
-        .sort(),
-    [catalog],
-  );
   const metrics = metricsPayload?.metrics ?? DEFAULT_METRICS;
   const reportingCurrency = metricsPayload?.reportingCurrency ?? "MIXED";
 
@@ -2561,8 +2578,10 @@ export function AdminBillingClient({
                     }
                   >
                     <option value="">All countries</option>
-                    {countries.map((country) => (
-                      <option key={country}>{country}</option>
+                    {COUNTRIES.map((country) => (
+                      <option key={country.code} value={country.code}>
+                        {country.name} ({country.code})
+                      </option>
                     ))}
                   </select>
                 </Field>

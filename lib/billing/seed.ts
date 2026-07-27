@@ -7,8 +7,8 @@ import {
   PlanPrice,
   Subscription,
   SubscriptionUsage,
-} from "@/models/billing";
-import { Company, User } from "@/models/core";
+} from "../../models/billing";
+import { Company, User } from "../../models/core";
 import {
   addDays,
   addMonths,
@@ -24,12 +24,12 @@ export const DEFAULT_PLANS = [
     code: "FREE_TRIAL",
     name: "Free Trial",
     description:
-      "A 14-day evaluation with 25 secure location-request links and no card required.",
+      "A 14-day evaluation with 10 secure location-request links and no card required.",
     active: true,
     enterprise: false,
     trialDays: 14,
     limits: {
-      monthlyRequests: 25,
+      monthlyRequests: 10,
       companyAdmins: 1,
       dispatchUsers: 1,
       branches: 1,
@@ -85,7 +85,7 @@ export const DEFAULT_PLANS = [
     overage: {
       enabled: false,
       behavior: "HARD_LIMIT",
-      rates: { INR: 8, USD: 0.15 },
+      rates: { INR: 4, USD: 0.08, CAD: 0.11 },
       requiresApproval: true,
     },
     sortOrder: 10,
@@ -126,7 +126,7 @@ export const DEFAULT_PLANS = [
     overage: {
       enabled: true,
       behavior: "HARD_LIMIT",
-      rates: { INR: 5, USD: 0.1 },
+      rates: { INR: 3, USD: 0.05, CAD: 0.07 },
       requiresApproval: true,
     },
     sortOrder: 20,
@@ -174,7 +174,7 @@ export const DEFAULT_PLANS = [
     overage: {
       enabled: true,
       behavior: "SOFT_LIMIT",
-      rates: { INR: 3, USD: 0.06 },
+      rates: { INR: 2, USD: 0.03, CAD: 0.04 },
       requiresApproval: true,
     },
     sortOrder: 30,
@@ -235,7 +235,7 @@ export const DEFAULT_PLANS = [
   },
 ] as const;
 
-const PRICE_MATRIX: Record<
+export const LAUNCH_PRICE_MATRIX: Record<
   string,
   Record<
     string,
@@ -243,69 +243,120 @@ const PRICE_MATRIX: Record<
   >
 > = {
   STARTER: {
-    INDIA: { currency: "INR", monthlyAmount: 999, annualAmount: 9999 },
+    INDIA: { currency: "INR", monthlyAmount: 499, annualAmount: 4990 },
     UNITED_STATES: {
       currency: "USD",
-      monthlyAmount: 19,
-      annualAmount: 190,
+      monthlyAmount: 9,
+      annualAmount: 90,
     },
-    CANADA: { currency: "CAD", monthlyAmount: 25, annualAmount: 250 },
-    UNITED_KINGDOM: {
-      currency: "GBP",
-      monthlyAmount: 15,
-      annualAmount: 150,
-    },
-    EUROPE: { currency: "EUR", monthlyAmount: 17, annualAmount: 170 },
-    MIDDLE_EAST: {
-      currency: "AED",
-      monthlyAmount: 69,
-      annualAmount: 690,
-    },
-    OTHER: { currency: "USD", monthlyAmount: 19, annualAmount: 190 },
+    CANADA: { currency: "CAD", monthlyAmount: 12, annualAmount: 120 },
   },
   BUSINESS: {
-    INDIA: { currency: "INR", monthlyAmount: 2999, annualAmount: 29999 },
+    INDIA: { currency: "INR", monthlyAmount: 1499, annualAmount: 14990 },
     UNITED_STATES: {
       currency: "USD",
-      monthlyAmount: 59,
-      annualAmount: 590,
+      monthlyAmount: 29,
+      annualAmount: 290,
     },
-    CANADA: { currency: "CAD", monthlyAmount: 79, annualAmount: 790 },
-    UNITED_KINGDOM: {
-      currency: "GBP",
-      monthlyAmount: 47,
-      annualAmount: 470,
-    },
-    EUROPE: { currency: "EUR", monthlyAmount: 54, annualAmount: 540 },
-    MIDDLE_EAST: {
-      currency: "AED",
-      monthlyAmount: 219,
-      annualAmount: 2190,
-    },
-    OTHER: { currency: "USD", monthlyAmount: 59, annualAmount: 590 },
+    CANADA: { currency: "CAD", monthlyAmount: 39, annualAmount: 390 },
   },
   PROFESSIONAL: {
-    INDIA: { currency: "INR", monthlyAmount: 7999, annualAmount: 79999 },
+    INDIA: { currency: "INR", monthlyAmount: 3999, annualAmount: 39990 },
     UNITED_STATES: {
       currency: "USD",
-      monthlyAmount: 149,
-      annualAmount: 1490,
+      monthlyAmount: 79,
+      annualAmount: 790,
     },
-    CANADA: { currency: "CAD", monthlyAmount: 199, annualAmount: 1990 },
-    UNITED_KINGDOM: {
-      currency: "GBP",
-      monthlyAmount: 119,
-      annualAmount: 1190,
-    },
-    EUROPE: { currency: "EUR", monthlyAmount: 139, annualAmount: 1390 },
-    MIDDLE_EAST: {
-      currency: "AED",
-      monthlyAmount: 549,
-      annualAmount: 5490,
-    },
-    OTHER: { currency: "USD", monthlyAmount: 149, annualAmount: 1490 },
+    CANADA: { currency: "CAD", monthlyAmount: 109, annualAmount: 1090 },
   },
 };
+
+export const DEFAULT_ADD_ON_PACKS = [
+  {
+    name: "100 request pack",
+    requests: 100,
+    price: 5,
+    currency: "USD",
+    expiryDays: 90,
+  },
+  {
+    name: "500 request pack",
+    requests: 500,
+    price: 19,
+    currency: "USD",
+    expiryDays: 90,
+  },
+  {
+    name: "1,000 request pack",
+    requests: 1000,
+    price: 32,
+    currency: "USD",
+    expiryDays: 120,
+  },
+  {
+    name: "5,000 request pack",
+    requests: 5000,
+    price: 125,
+    currency: "USD",
+    expiryDays: 180,
+  },
+  {
+    name: "100 request pack",
+    requests: 100,
+    price: 299,
+    currency: "INR",
+    expiryDays: 90,
+  },
+  {
+    name: "500 request pack",
+    requests: 500,
+    price: 1199,
+    currency: "INR",
+    expiryDays: 90,
+  },
+  {
+    name: "1,000 request pack",
+    requests: 1000,
+    price: 1999,
+    currency: "INR",
+    expiryDays: 120,
+  },
+  {
+    name: "5,000 request pack",
+    requests: 5000,
+    price: 7999,
+    currency: "INR",
+    expiryDays: 180,
+  },
+  {
+    name: "100 request pack",
+    requests: 100,
+    price: 7,
+    currency: "CAD",
+    expiryDays: 90,
+  },
+  {
+    name: "500 request pack",
+    requests: 500,
+    price: 26,
+    currency: "CAD",
+    expiryDays: 90,
+  },
+  {
+    name: "1,000 request pack",
+    requests: 1000,
+    price: 44,
+    currency: "CAD",
+    expiryDays: 120,
+  },
+  {
+    name: "5,000 request pack",
+    requests: 5000,
+    price: 169,
+    currency: "CAD",
+    expiryDays: 180,
+  },
+] as const;
 
 export async function seedBillingDefaults(
   options: { includeSamples?: boolean } = {},
@@ -313,7 +364,7 @@ export async function seedBillingDefaults(
   for (const plan of DEFAULT_PLANS) {
     await Plan.updateOne(
       { code: plan.code },
-      { $setOnInsert: plan },
+      { $set: plan },
       { upsert: true },
     );
   }
@@ -322,22 +373,67 @@ export async function seedBillingDefaults(
     code: { $in: DEFAULT_PLANS.map((plan) => plan.code) },
   });
   const byCode = new Map(plans.map((plan) => [plan.code, plan]));
+  const freeTrial = byCode.get("FREE_TRIAL");
+  let activeTrialsReconciled = 0;
+  if (freeTrial) {
+    const activeTrialIds = await Subscription.find({
+      planId: freeTrial._id,
+      status: "TRIALING",
+    }).distinct("_id");
+    if (activeTrialIds.length > 0) {
+      const reconciliation = await SubscriptionUsage.updateMany(
+        {
+          subscriptionId: { $in: activeTrialIds },
+          includedRequests: { $gt: 10 },
+        },
+        { $set: { includedRequests: 10 } },
+      );
+      activeTrialsReconciled = reconciliation.modifiedCount;
+    }
+  }
 
-  for (const [code, regions] of Object.entries(PRICE_MATRIX)) {
+  const paidDefaultPlanIds = ["STARTER", "BUSINESS", "PROFESSIONAL"]
+    .map((code) => byCode.get(code)?._id)
+    .filter(Boolean);
+  if (paidDefaultPlanIds.length > 0) {
+    await PlanPrice.updateMany(
+      { planId: { $in: paidDefaultPlanIds } },
+      { $set: { active: false } },
+    );
+  }
+
+  for (const [code, regions] of Object.entries(LAUNCH_PRICE_MATRIX)) {
     const plan = byCode.get(code);
     if (!plan) continue;
     for (const [region, price] of Object.entries(regions)) {
       await Plan.updateOne({ _id: plan._id }, { $set: { active: true } });
+      const existingPrice = await PlanPrice.findOne({
+        planId: plan._id,
+        region,
+        currency: price.currency,
+      }).select("monthlyAmount annualAmount");
+      const providerPriceChanged =
+        Boolean(existingPrice) &&
+        (Number(existingPrice?.monthlyAmount) !== price.monthlyAmount ||
+          Number(existingPrice?.annualAmount) !== price.annualAmount);
       await PlanPrice.updateOne(
         { planId: plan._id, region, currency: price.currency },
         {
-          $setOnInsert: {
-            planId: plan._id,
+          $set: {
             region,
             ...price,
             taxInclusive: false,
             active: true,
           },
+          $setOnInsert: { planId: plan._id },
+          ...(providerPriceChanged
+            ? {
+                $unset: {
+                  stripePriceIds: "",
+                  razorpayPlanIds: "",
+                },
+              }
+            : {}),
         },
         { upsert: true },
       );
@@ -374,71 +470,42 @@ export async function seedBillingDefaults(
     { upsert: true },
   );
 
-  const packs = [
-    {
-      name: "100 request pack",
-      requests: 100,
-      price: 12,
-      currency: "USD",
-      expiryDays: 90,
-    },
-    {
-      name: "500 request pack",
-      requests: 500,
-      price: 50,
-      currency: "USD",
-      expiryDays: 90,
-    },
-    {
-      name: "1,000 request pack",
-      requests: 1000,
-      price: 90,
-      currency: "USD",
-      expiryDays: 120,
-    },
-    {
-      name: "5,000 request pack",
-      requests: 5000,
-      price: 375,
-      currency: "USD",
-      expiryDays: 180,
-    },
-    {
-      name: "100 request pack",
-      requests: 100,
-      price: 700,
-      currency: "INR",
-      expiryDays: 90,
-    },
-    {
-      name: "500 request pack",
-      requests: 500,
-      price: 3000,
-      currency: "INR",
-      expiryDays: 90,
-    },
-    {
-      name: "1,000 request pack",
-      requests: 1000,
-      price: 5500,
-      currency: "INR",
-      expiryDays: 120,
-    },
-    {
-      name: "5,000 request pack",
-      requests: 5000,
-      price: 22500,
-      currency: "INR",
-      expiryDays: 180,
-    },
+  const defaultPackNames = [
+    ...new Set(DEFAULT_ADD_ON_PACKS.map((pack) => pack.name)),
   ];
+  await AddOnPack.updateMany(
+    {
+      name: { $in: defaultPackNames },
+      currency: { $nin: ["INR", "USD", "CAD"] },
+    },
+    { $set: { active: false } },
+  );
 
-  for (const pack of packs) {
+  for (const pack of DEFAULT_ADD_ON_PACKS) {
+    const matchingPacks = await AddOnPack.find({
+      name: pack.name,
+      currency: pack.currency,
+    })
+      .select("_id")
+      .sort({ createdAt: 1, _id: 1 });
+    if (matchingPacks.length === 0) {
+      await AddOnPack.create({
+        ...pack,
+        eligiblePlanIds,
+        active: true,
+      });
+      continue;
+    }
     await AddOnPack.updateOne(
-      { name: pack.name, currency: pack.currency },
-      { $setOnInsert: { ...pack, eligiblePlanIds, active: true } },
-      { upsert: true },
+      { _id: matchingPacks[0]!._id },
+      { $set: { ...pack, eligiblePlanIds, active: true } },
     );
+    if (matchingPacks.length > 1) {
+      await AddOnPack.updateMany(
+        { _id: { $in: matchingPacks.slice(1).map((item) => item._id) } },
+        { $set: { active: false } },
+      );
+    }
   }
 
   if (options.includeSamples && process.env.NODE_ENV !== "production") {
@@ -448,8 +515,18 @@ export async function seedBillingDefaults(
   return {
     plans: await Plan.countDocuments(),
     prices: await PlanPrice.countDocuments(),
+    activeLaunchPrices: await PlanPrice.countDocuments({
+      planId: { $in: paidDefaultPlanIds },
+      active: true,
+    }),
     coupons: await Coupon.countDocuments(),
     addOnPacks: await AddOnPack.countDocuments(),
+    activeDefaultAddOnPacks: await AddOnPack.countDocuments({
+      name: { $in: defaultPackNames },
+      currency: { $in: ["INR", "USD", "CAD"] },
+      active: true,
+    }),
+    activeTrialsReconciled,
   };
 }
 

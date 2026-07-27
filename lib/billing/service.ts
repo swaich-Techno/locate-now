@@ -1,5 +1,10 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { randomBytes } from "node:crypto";
+import {
+  getCountryName,
+  getLaunchMarket,
+  isLaunchMarket,
+} from "@/lib/countries";
 import { dbConnect } from "@/lib/db";
 import {
   AddOnPack,
@@ -115,21 +120,52 @@ async function companyContext(companyId: string) {
     );
   }
 
+  const assignedRegion = countryToBillingRegion(company.countryCode);
+  const assignedCurrency = defaultCurrencyForRegion(assignedRegion);
   let profile = await CompanyBillingProfile.findOne({ companyId });
   if (!profile) {
-    const assignedRegion = countryToBillingRegion(company.countryCode);
     profile = await CompanyBillingProfile.findOneAndUpdate(
       { companyId: company._id },
       {
         $setOnInsert: {
           companyId: company._id,
           assignedRegion,
-          assignedCurrency: defaultCurrencyForRegion(assignedRegion),
+          assignedCurrency,
           regionOverridden: false,
         },
       },
       { upsert: true, new: true, setDefaultsOnInsert: true },
     );
+  } else if (
+    !profile.regionOverridden &&
+    (profile.assignedRegion !== assignedRegion ||
+      profile.assignedCurrency !== assignedCurrency)
+  ) {
+    const [subscription, pendingPayment] = await Promise.all([
+      Subscription.findOne({ companyId: company._id }),
+      Payment.exists({
+        companyId: company._id,
+        status: { $in: ["PENDING", "TEST_PENDING"] },
+      }),
+    ]);
+    if (!pendingPayment && (!subscription || subscription.billingPeriod === "TRIAL")) {
+      profile = await CompanyBillingProfile.findOneAndUpdate(
+        { companyId: company._id },
+        {
+          $set: {
+            assignedRegion,
+            assignedCurrency,
+            regionOverridden: false,
+          },
+        },
+        { new: true, runValidators: true },
+      );
+      if (subscription?.billingPeriod === "TRIAL") {
+        subscription.currency = assignedCurrency;
+        subscription.assignedRegion = assignedRegion;
+        await subscription.save();
+      }
+    }
   }
   return { company, profile };
 }
@@ -786,6 +822,13 @@ export async function createCheckout(input: {
   }
 
   const { company, profile } = await companyContext(input.companyId);
+  if (!isLaunchMarket(company.countryCode)) {
+    throw new BillingError(
+      409,
+      "MARKET_NOT_LAUNCHED",
+      "Paid plans are currently available only in India, Canada, and the United States.",
+    );
+  }
   const { subscription, plan: currentPlan } =
     await subscriptionWithPlan(input.companyId);
   const plan = await Plan.findOne({ _id: input.planId, active: true });
@@ -897,6 +940,7 @@ export async function createCheckout(input: {
         requestCredits,
         trialDays,
         region: profile.assignedRegion,
+        billingCountry: company.countryCode,
       },
     });
   } catch (error) {
@@ -1122,6 +1166,49 @@ export async function completePayment(
       "Payment subscription is unavailable.",
     );
   }
+  const { company: billingCompany, profile: billingProfile } =
+    await companyContext(identifier(payment.companyId));
+  const checkoutRegion = String(payment.metadata?.region ?? "");
+  const checkoutCountry = String(
+    payment.metadata?.billingCountry ?? "",
+  ).toUpperCase();
+  const billingAssignmentChanged =
+    payment.currency !== billingProfile.assignedCurrency ||
+    (checkoutRegion !== "" &&
+      checkoutRegion !== billingProfile.assignedRegion) ||
+    (checkoutCountry !== "" &&
+      checkoutCountry !== billingCompany.countryCode);
+  if (billingAssignmentChanged) {
+    payment.status = "FAILED";
+    payment.providerPaymentId =
+      providerReference ?? payment.providerPaymentId;
+    payment.metadata = {
+      ...payment.metadata,
+      manualReviewRequired: true,
+      completionFailure: "BILLING_ASSIGNMENT_CHANGED",
+      currentCountry: billingCompany.countryCode,
+      currentRegion: billingProfile.assignedRegion,
+      currentCurrency: billingProfile.assignedCurrency,
+    };
+    await payment.save();
+    await BillingEvent.create({
+      companyId: payment.companyId,
+      subscriptionId: subscription._id,
+      type: "PAYMENT_BILLING_ASSIGNMENT_MISMATCH",
+      amount: payment.amount,
+      currency: payment.currency,
+      metadata: {
+        paymentId: identifier(payment._id),
+        providerReference,
+        manualReviewRequired: true,
+      },
+    });
+    throw new BillingError(
+      409,
+      "BILLING_ASSIGNMENT_CHANGED",
+      "Billing country changed after checkout began. The payment requires manual review before activation.",
+    );
+  }
 
   if (payment.purpose === "ADD_ON") {
     const pack = await AddOnPack.findById(payment.targetAddOnPackId);
@@ -1200,6 +1287,9 @@ export async function completePayment(
   subscription.planId = plan._id;
   subscription.billingPeriod = period;
   subscription.currency = payment.currency;
+  subscription.assignedRegion = String(
+    payment.metadata?.region ?? subscription.assignedRegion,
+  );
   subscription.basePrice = Number(
     payment.metadata?.fullPrice ?? payment.amount,
   );
@@ -1816,6 +1906,13 @@ export async function createAddOnCheckout(input: {
     };
   }
   const { company, profile } = await companyContext(input.companyId);
+  if (!isLaunchMarket(company.countryCode)) {
+    throw new BillingError(
+      409,
+      "MARKET_NOT_LAUNCHED",
+      "Request packs are currently available only in India, Canada, and the United States.",
+    );
+  }
   const { subscription, plan } =
     await subscriptionWithPlan(input.companyId);
   if (!subscriptionHasAccess(subscription)) {
@@ -1866,7 +1963,12 @@ export async function createAddOnCheckout(input: {
     currency: pack.currency,
     isTest: provider === "TEST",
     status: provider === "TEST" ? "TEST_PENDING" : "PENDING",
-    metadata: { requests: pack.requests, packName: pack.name },
+    metadata: {
+      requests: pack.requests,
+      packName: pack.name,
+      region: profile.assignedRegion,
+      billingCountry: company.countryCode,
+    },
   });
   try {
     const checkout = await gatewayFor(provider).createCheckout({
@@ -2101,28 +2203,105 @@ export async function adjustUsage(input: {
 
 export async function assignCompanyBillingRegion(input: {
   companyId: string;
-  region: string;
-  currency: string;
+  countryCode: string;
   actorId: string;
   billingAddress?: string;
   taxIdentificationNumber?: string;
   taxConfigurationReviewed?: boolean;
 }) {
   await dbConnect();
-  if (!(await Company.exists({ _id: input.companyId }))) {
+  const countryCode = input.countryCode.trim().toUpperCase();
+  const company = await Company.findById(input.companyId);
+  if (!company) {
     throw new BillingError(
       404,
       "COMPANY_NOT_FOUND",
       "Company not found.",
     );
   }
+  const assignedRegion = countryToBillingRegion(countryCode);
+  const assignedCurrency = defaultCurrencyForRegion(assignedRegion);
+  const [existingProfile, subscription, pendingPayments] = await Promise.all([
+    CompanyBillingProfile.findOne({ companyId: input.companyId }),
+    Subscription.findOne({ companyId: input.companyId }),
+    Payment.find({
+      companyId: input.companyId,
+      status: { $in: ["PENDING", "TEST_PENDING"] },
+    }).select("_id provider status"),
+  ]);
+  const countryChanged = company.countryCode !== countryCode;
+  const assignmentChanged =
+    countryChanged ||
+    Boolean(
+      existingProfile &&
+        (existingProfile.assignedRegion !== assignedRegion ||
+          existingProfile.assignedCurrency !== assignedCurrency),
+    ) ||
+    Boolean(
+      subscription &&
+        (subscription.assignedRegion !== assignedRegion ||
+          subscription.currency !== assignedCurrency),
+    );
+  const paidRelationshipRequiresMigration =
+    subscription &&
+    subscription.billingPeriod !== "TRIAL" &&
+    (subscriptionHasAccess(subscription) ||
+      Boolean(subscription.providerSubscriptionId) ||
+      [
+        "PAST_DUE",
+        "PAYMENT_FAILED",
+        "GRACE_PERIOD",
+        "SUSPENDED",
+      ].includes(subscription.status));
+  if (
+    assignmentChanged &&
+    paidRelationshipRequiresMigration
+  ) {
+    throw new BillingError(
+      409,
+      "BILLING_COUNTRY_MIGRATION_REQUIRED",
+      "End or migrate the paid subscription before changing its billing country or market.",
+    );
+  }
+  const livePendingPayment = pendingPayments.some(
+    (payment) =>
+      payment.provider !== "TEST" || payment.status !== "TEST_PENDING",
+  );
+  if (assignmentChanged && livePendingPayment) {
+    throw new BillingError(
+      409,
+      "BILLING_COUNTRY_CHECKOUT_PENDING",
+      "Complete or cancel the live checkout before changing the billing country.",
+    );
+  }
+  const testPendingIds = assignmentChanged
+    ? pendingPayments
+        .filter(
+          (payment) =>
+            payment.provider === "TEST" &&
+            payment.status === "TEST_PENDING",
+        )
+        .map((payment) => payment._id)
+    : [];
+  if (testPendingIds.length > 0) {
+    await Payment.updateMany(
+      { _id: { $in: testPendingIds } },
+      {
+        $set: {
+          status: "CANCELLED",
+          "metadata.cancelReason":
+            "Billing country changed before test checkout completion.",
+        },
+      },
+    );
+  }
   const profile = await CompanyBillingProfile.findOneAndUpdate(
     { companyId: input.companyId },
     {
       $set: {
-        assignedRegion: input.region,
-        assignedCurrency: input.currency,
-        regionOverridden: true,
+        assignedRegion,
+        assignedCurrency,
+        regionOverridden: false,
         ...(input.billingAddress !== undefined
           ? { billingAddress: input.billingAddress }
           : {}),
@@ -2134,18 +2313,29 @@ export async function assignCompanyBillingRegion(input: {
               taxConfigurationReviewed:
                 input.taxConfigurationReviewed,
             }
-          : {}),
+          : assignmentChanged
+            ? { taxConfigurationReviewed: false }
+            : {}),
       },
     },
     { upsert: true, new: true, runValidators: true },
   );
+  company.countryCode = countryCode;
+  await company.save();
+  if (subscription?.billingPeriod === "TRIAL") {
+    subscription.currency = assignedCurrency;
+    subscription.assignedRegion = assignedRegion;
+    await subscription.save();
+  }
   await BillingEvent.create({
     companyId: input.companyId,
-    type: "BILLING_REGION_ASSIGNED",
+    type: "BILLING_COUNTRY_ASSIGNED",
     metadata: {
       actorId: input.actorId,
-      region: input.region,
-      currency: input.currency,
+      countryCode,
+      region: assignedRegion,
+      currency: assignedCurrency,
+      cancelledTestCheckouts: testPendingIds.length,
     },
   });
   return profile;
@@ -2154,8 +2344,14 @@ export async function assignCompanyBillingRegion(input: {
 export async function getBillingSummary(companyId: string) {
   await ensureBillingCatalog();
   const { company, profile } = await companyContext(companyId);
+  const launchMarket = getLaunchMarket(company.countryCode);
   const { subscription, plan } = await subscriptionWithPlan(companyId);
   const usage = await getOrCreateCurrentUsage(subscription, plan);
+  const addOnPurchasesAvailable =
+    Boolean(launchMarket) &&
+    plan.code !== "FREE_TRIAL" &&
+    subscriptionHasAccess(subscription) &&
+    subscription.currency === profile.assignedCurrency;
   const [
     plans,
     prices,
@@ -2182,16 +2378,22 @@ export async function getBillingSummary(companyId: string) {
       .sort({ createdAt: -1 })
       .limit(25)
       .lean(),
-    AddOnPack.find({
-      active: true,
-      currency: subscription.currency,
-      $or: [
-        { eligiblePlanIds: { $size: 0 } },
-        { eligiblePlanIds: plan._id },
-      ],
-    })
-      .sort({ requests: 1 })
-      .lean(),
+    launchMarket
+      ? AddOnPack.find({
+          active: true,
+          currency: profile.assignedCurrency,
+          ...(plan.code === "FREE_TRIAL"
+            ? {}
+            : {
+                $or: [
+                  { eligiblePlanIds: { $size: 0 } },
+                  { eligiblePlanIds: plan._id },
+                ],
+              }),
+        })
+          .sort({ requests: 1 })
+          .lean()
+      : Promise.resolve([]),
     PurchasedAddOn.find({ companyId })
       .sort({ purchasedAt: -1 })
       .limit(25)
@@ -2221,7 +2423,11 @@ export async function getBillingSummary(companyId: string) {
       id: identifier(company._id),
       name: company.name,
       country: company.countryCode,
+      countryName:
+        getCountryName(company.countryCode) ?? company.countryCode,
       billingRegion: profile.assignedRegion,
+      billingCurrency: profile.assignedCurrency,
+      paidPlansAvailable: Boolean(launchMarket),
       billingAddress: profile.billingAddress,
       taxIdentificationNumber: profile.taxIdentificationNumber,
     },
@@ -2244,6 +2450,7 @@ export async function getBillingSummary(companyId: string) {
     })),
     payments,
     addOnPacks,
+    addOnPurchasesAvailable,
     purchasedAddOns,
     changes,
     testMode: process.env.BILLING_TEST_MODE !== "false",
@@ -2282,7 +2489,9 @@ export async function getAdminBillingCatalog() {
   const [plans, prices, coupons, addOnPacks, companies, purchasedAddOns] =
     await Promise.all([
       Plan.find({}).sort({ sortOrder: 1 }).lean(),
-      PlanPrice.find({}).sort({ region: 1, currency: 1 }).lean(),
+      PlanPrice.find({ active: true })
+        .sort({ region: 1, currency: 1 })
+        .lean(),
       Coupon.find({}).sort({ createdAt: -1 }).lean(),
       AddOnPack.find({}).sort({ currency: 1, requests: 1 }).lean(),
       Company.find({ isTest: { $ne: true } })
@@ -2308,9 +2517,16 @@ export async function getAdminBillingCatalog() {
     addOnPacks,
     companies: companies.map((company) => ({
       ...company,
+      countryName:
+        getCountryName(company.countryCode) ?? company.countryCode,
       billingRegion:
         profileByCompany.get(identifier(company._id))?.assignedRegion ??
         countryToBillingRegion(company.countryCode),
+      billingCurrency:
+        profileByCompany.get(identifier(company._id))?.assignedCurrency ??
+        defaultCurrencyForRegion(
+          countryToBillingRegion(company.countryCode),
+        ),
     })),
     purchasedAddOns,
   };
@@ -2608,6 +2824,61 @@ export async function updatePlanConfiguration(input: {
     { new: true, runValidators: true },
   );
   for (const price of input.prices ?? []) {
+    const currentPrice = await PlanPrice.findOne({
+      _id: price.priceId,
+      planId: input.planId,
+    });
+    if (!currentPrice) {
+      throw new BillingError(
+        404,
+        "PLAN_PRICE_NOT_FOUND",
+        "Regional plan price not found.",
+      );
+    }
+    const monthlyAmountChanged =
+      Number(currentPrice.monthlyAmount) !== price.monthlyAmount;
+    const annualAmountChanged =
+      Number(currentPrice.annualAmount) !== price.annualAmount;
+    const providerSet: Record<string, string> = {};
+    const providerUnset: Record<string, string> = {};
+    const reconcileProviderId = (
+      field: string,
+      submitted: string | undefined,
+      currentValue: unknown,
+      amountChanged: boolean,
+    ) => {
+      const nextValue = submitted?.trim() ?? "";
+      const previousValue = String(currentValue ?? "").trim();
+      if (!nextValue || (amountChanged && nextValue === previousValue)) {
+        providerUnset[field] = "";
+      } else {
+        providerSet[field] = nextValue;
+      }
+    };
+    reconcileProviderId(
+      "stripePriceIds.monthly",
+      price.stripeMonthlyPriceId,
+      currentPrice.stripePriceIds?.monthly,
+      monthlyAmountChanged,
+    );
+    reconcileProviderId(
+      "stripePriceIds.annual",
+      price.stripeAnnualPriceId,
+      currentPrice.stripePriceIds?.annual,
+      annualAmountChanged,
+    );
+    reconcileProviderId(
+      "razorpayPlanIds.monthly",
+      price.razorpayMonthlyPlanId,
+      currentPrice.razorpayPlanIds?.monthly,
+      monthlyAmountChanged,
+    );
+    reconcileProviderId(
+      "razorpayPlanIds.annual",
+      price.razorpayAnnualPlanId,
+      currentPrice.razorpayPlanIds?.annual,
+      annualAmountChanged,
+    );
     await PlanPrice.updateOne(
       { _id: price.priceId, planId: input.planId },
       {
@@ -2615,11 +2886,11 @@ export async function updatePlanConfiguration(input: {
           monthlyAmount: price.monthlyAmount,
           annualAmount: price.annualAmount,
           taxInclusive: price.taxInclusive,
-          "stripePriceIds.monthly": price.stripeMonthlyPriceId,
-          "stripePriceIds.annual": price.stripeAnnualPriceId,
-          "razorpayPlanIds.monthly": price.razorpayMonthlyPlanId,
-          "razorpayPlanIds.annual": price.razorpayAnnualPlanId,
+          ...providerSet,
         },
+        ...(Object.keys(providerUnset).length > 0
+          ? { $unset: providerUnset }
+          : {}),
       },
       { runValidators: true },
     );

@@ -17,6 +17,7 @@ import {
   CreditCard,
   FileText,
   Gift,
+  Globe2,
   LoaderCircle,
   PackagePlus,
   Percent,
@@ -70,7 +71,10 @@ type Summary = {
     id: string;
     name: string;
     country: string;
+    countryName?: string;
     billingRegion: string;
+    billingCurrency?: string;
+    paidPlansAvailable?: boolean;
     billingAddress?: string;
     taxIdentificationNumber?: string;
   };
@@ -154,6 +158,7 @@ type Summary = {
     effectiveAt: string;
     createdAt: string;
   }>;
+  addOnPurchasesAvailable?: boolean;
   testMode: boolean;
   taxNotice: string;
 };
@@ -184,6 +189,9 @@ const featureNames: Record<string, string> = {
   activity_logs: "Activity logs",
 };
 
+const launchBillingRegions = new Set(["INDIA", "CANADA", "UNITED_STATES"]);
+const launchCountryCodes = new Set(["IN", "CA", "US"]);
+
 function money(amount: number, currency: string) {
   return new Intl.NumberFormat(undefined, {
     style: "currency",
@@ -204,6 +212,18 @@ function date(value?: string) {
 
 function human(value: string) {
   return value.toLowerCase().replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase());
+}
+
+function countryName(country: string, fallbackRegion: string) {
+  const normalized = country.trim().toUpperCase();
+  if (normalized.length === 2) {
+    try {
+      return new Intl.DisplayNames(["en"], { type: "region" }).of(normalized) ?? country;
+    } catch {
+      return country;
+    }
+  }
+  return country || human(fallbackRegion);
 }
 
 export function BillingClient() {
@@ -248,6 +268,24 @@ export function BillingClient() {
     () => summary?.plans.filter((plan) => plan.code !== "FREE_TRIAL") ?? [],
     [summary],
   );
+  const paidPlansAvailable =
+    summary?.company.paidPlansAvailable ??
+    Boolean(
+      summary &&
+        (launchBillingRegions.has(summary.company.billingRegion) ||
+          launchCountryCodes.has(summary.company.country.toUpperCase())),
+    );
+  const billingCurrency = summary?.company.billingCurrency ?? summary?.subscription.currency ?? "USD";
+  const billingCountry = summary
+    ? summary.company.countryName ?? countryName(summary.company.country, summary.company.billingRegion)
+    : "";
+  const addOnPurchasesAvailable =
+    summary?.addOnPurchasesAvailable ??
+    Boolean(
+      paidPlansAvailable &&
+        summary &&
+        summary.plan.code !== "FREE_TRIAL",
+    );
 
   async function post<T>(path: string, body: unknown = {}) {
     const response = await fetch(`/api/billing/${path}`, {
@@ -303,6 +341,12 @@ export function BillingClient() {
       );
       return;
     }
+    if (!paidPlansAvailable || !plan.price) {
+      setMessage(
+        `Paid plans are not available for ${billingCountry || "this market"} yet. Locate Now currently supports India, Canada, and the United States.`,
+      );
+      return;
+    }
     setBusy(`plan-${plan._id}`);
     setMessage("");
     try {
@@ -342,6 +386,18 @@ export function BillingClient() {
   }
 
   async function buyAddOn(pack: Summary["addOnPacks"][number]) {
+    if (!paidPlansAvailable) {
+      setMessage(
+        `Add-on packs are not available for ${billingCountry || "this market"} yet. Locate Now currently supports India, Canada, and the United States.`,
+      );
+      return;
+    }
+    if (!addOnPurchasesAvailable) {
+      setMessage(
+        "Choose and activate a paid plan before purchasing add-on request credits.",
+      );
+      return;
+    }
     setBusy(`addon-${pack._id}`);
     setMessage("");
     try {
@@ -448,6 +504,38 @@ export function BillingClient() {
           {summary.testMode ? "Test payment mode" : "Live billing"}
         </span>
       </header>
+
+      <section
+        className={`billing-market-card ${paidPlansAvailable ? "" : "is-limited"}`}
+        aria-label="Billing market and currency"
+      >
+        <span className="billing-market-icon" aria-hidden="true"><Globe2 size={22} /></span>
+        <div className="billing-market-copy">
+          <small>BILLING MARKET</small>
+          <strong>{billingCountry}</strong>
+          <p>Your billing currency follows your company country and cannot be changed during checkout.</p>
+        </div>
+        <div className="billing-currency-chip">
+          <span>LOCAL CURRENCY</span>
+          <strong>{billingCurrency}</strong>
+        </div>
+      </section>
+
+      {!paidPlansAvailable && (
+        <div className="billing-notice market-notice" role="status">
+          <AlertCircle size={19} />
+          <div>
+            <strong>Paid billing is coming to {billingCountry}</strong>
+            <p>
+              Paid plans and add-on packs are launching first in India, Canada,
+              and the United States.{" "}
+              {summary.subscription.status === "TRIALING"
+                ? "Your current trial remains available."
+                : "Your existing subscription remains visible; contact support before changing markets."}
+            </p>
+          </div>
+        </div>
+      )}
 
       {summary.testMode && (
         <div className="billing-notice test-notice">
@@ -577,6 +665,8 @@ export function BillingClient() {
               const isCurrent = plan._id === summary.plan._id;
               const isDowngrade = plan.sortOrder < currentSort;
               const price = plan.price;
+              const unavailable =
+                !paidPlansAvailable || (!plan.enterprise && !price);
               const features = Object.entries(plan.featureFlags).filter(([, enabled]) => enabled).slice(0, 7);
               return (
                 <article className={`plan-card ${isCurrent ? "is-current" : ""} ${plan.code === "BUSINESS" ? "is-featured" : ""}`} key={plan._id}>
@@ -586,8 +676,12 @@ export function BillingClient() {
                     <p>{plan.description}</p>
                   </div>
                   <div className="plan-price">
-                    {plan.enterprise || !price ? (
+                    {unavailable ? (
+                      <><strong>Unavailable</strong><span>Not available in your market</span></>
+                    ) : plan.enterprise ? (
                       <><strong>Custom</strong><span>Talk to our team</span></>
+                    ) : !price ? (
+                      <><strong>Unavailable</strong><span>Not available in your market</span></>
                     ) : (
                       <>
                         <strong>{money(period === "ANNUAL" ? price.annualAmount / 12 : price.monthlyAmount, price.currency)}</strong>
@@ -605,12 +699,12 @@ export function BillingClient() {
                     {features.map(([key]) => <li key={key}><Check size={16} /> {featureNames[key] ?? human(key)}</li>)}
                   </ul>
                   <button
-                    className={isCurrent ? "plan-button is-current" : "plan-button"}
+                    className={`${isCurrent ? "plan-button is-current" : "plan-button"} ${unavailable ? "is-unavailable" : ""}`}
                     onClick={() => void choosePlan(plan)}
-                    disabled={isCurrent || busy === `plan-${plan._id}`}
+                    disabled={isCurrent || unavailable || busy === `plan-${plan._id}`}
                   >
-                    {busy === `plan-${plan._id}` ? <LoaderCircle size={17} className="is-spinning" /> : isDowngrade ? <ArrowDownRight size={17} /> : <ArrowRight size={17} />}
-                    {isCurrent ? "Current plan" : plan.enterprise ? "Contact sales" : isDowngrade ? "Schedule downgrade" : "Choose plan"}
+                    {busy === `plan-${plan._id}` ? <LoaderCircle size={17} className="is-spinning" /> : unavailable ? <AlertCircle size={17} /> : isDowngrade ? <ArrowDownRight size={17} /> : <ArrowRight size={17} />}
+                    {isCurrent ? "Current plan" : unavailable ? "Not available in your market" : plan.enterprise ? "Contact sales" : isDowngrade ? "Schedule downgrade" : "Choose plan"}
                   </button>
                 </article>
               );
@@ -619,12 +713,15 @@ export function BillingClient() {
 
           <div className="coupon-card">
             <span><TicketPercent size={22} /></span>
-            <div><h3>Have a promotional code?</h3><p>Choose a plan, then validate the code before checkout.</p></div>
+            <div>
+              <h3>Have a promotional code?</h3>
+              <p>{paidPlansAvailable ? "Choose a plan, then validate the code before checkout." : "Promotional codes can be used when paid billing launches in your market."}</p>
+            </div>
             <div className="coupon-control">
-              <input value={coupon} onChange={(event) => { setCoupon(event.target.value.toUpperCase()); setValidCoupon(""); setCouponPlan(""); }} placeholder="ENTER CODE" />
-              <select value={couponPlan} onChange={(event) => setCouponPlan(event.target.value)}>
+              <input disabled={!paidPlansAvailable} value={coupon} onChange={(event) => { setCoupon(event.target.value.toUpperCase()); setValidCoupon(""); setCouponPlan(""); }} placeholder="ENTER CODE" aria-label="Promotional code" />
+              <select disabled={!paidPlansAvailable} value={couponPlan} onChange={(event) => setCouponPlan(event.target.value)} aria-label="Plan for promotional code">
                 <option value="">Choose plan</option>
-                {paidPlans.filter((plan) => !plan.enterprise).map((plan) => <option value={plan._id} key={plan._id}>{plan.name}</option>)}
+                {paidPlans.filter((plan) => paidPlansAvailable && !plan.enterprise && plan.price).map((plan) => <option value={plan._id} key={plan._id}>{plan.name}</option>)}
               </select>
               <button disabled={!couponPlan || busy.startsWith("coupon-")} onClick={() => {
                 const plan = paidPlans.find((item) => item._id === couponPlan);
@@ -641,6 +738,15 @@ export function BillingClient() {
       {tab === "addons" && (
         <section className="addons-section">
           <div className="plans-toolbar"><div><h2>Add request capacity without changing plans</h2><p>Purchased credits are used after your regular monthly allowance and expire automatically.</p></div></div>
+          {paidPlansAvailable && !addOnPurchasesAvailable && (
+            <div className="billing-notice addon-preview-notice" role="status">
+              <PackagePlus size={19} />
+              <div>
+                <strong>Preview add-on packs</strong>
+                <p>These localized packs become purchasable after you activate a paid plan.</p>
+              </div>
+            </div>
+          )}
           {summary.addOnPacks.length ? (
             <div className="addon-grid">
               {summary.addOnPacks.map((pack) => (
@@ -650,14 +756,19 @@ export function BillingClient() {
                   <h3>+{pack.requests.toLocaleString()}</h3>
                   <p>{pack.name}</p>
                   <div><strong>{money(pack.price, pack.currency)}</strong><span>Expires in {pack.expiryDays} days</span></div>
-                  <button onClick={() => void buyAddOn(pack)} disabled={busy === `addon-${pack._id}`}>
-                    {busy === `addon-${pack._id}` ? <LoaderCircle size={17} className="is-spinning" /> : <Gift size={17} />} Buy pack
+                  <button onClick={() => void buyAddOn(pack)} disabled={!addOnPurchasesAvailable || busy === `addon-${pack._id}`}>
+                    {busy === `addon-${pack._id}` ? <LoaderCircle size={17} className="is-spinning" /> : addOnPurchasesAvailable ? <Gift size={17} /> : <AlertCircle size={17} />}
+                    {addOnPurchasesAvailable
+                      ? "Buy pack"
+                      : paidPlansAvailable
+                        ? "Available after upgrading"
+                        : "Not available in your market"}
                   </button>
                 </article>
               ))}
             </div>
           ) : (
-            <div className="billing-empty large"><PackagePlus size={28} /><strong>No add-on packs are available for this plan and currency.</strong></div>
+            <div className="billing-empty large"><PackagePlus size={28} /><strong>{paidPlansAvailable ? "No add-on packs are available for this plan and currency." : "Add-on packs are not available in your market yet."}</strong></div>
           )}
           {summary.purchasedAddOns.length > 0 && (
             <div className="purchased-card">

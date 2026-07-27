@@ -62,7 +62,7 @@ Expected browser behavior: foreground updates continue while the page is visible
 Test each scenario with test mode enabled:
 
 1. New account starts a 14-day free trial.
-2. Trial has a 25-link hard limit.
+2. Trial has a 10-link hard limit.
 3. Expired trial cannot create links.
 4. Usage resets at the next monthly cycle.
 5. Server rejects a link after a hard limit.
@@ -81,6 +81,9 @@ Test each scenario with test mode enabled:
 18. Annual subscriptions retain monthly allowance unless configured as pooled.
 19. Company country maps to server-assigned regional pricing.
 20. Team, branch, CSV, integration, and branding features are enforced by server services.
+21. India, Canada, and the United States show INR, CAD, and USD prices respectively.
+22. Another ISO country can start the trial but cannot enter paid checkout.
+23. Each launch currency offers 100, 500, 1,000, and 5,000-link add-on packs.
 
 ## Billing UI
 

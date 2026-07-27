@@ -7,6 +7,7 @@ import {
   toSessionUser,
 } from "@/lib/auth";
 import { startTrialSubscription } from "@/lib/billing/service";
+import { isValidCountryCode } from "@/lib/countries";
 import { dbConnect } from "@/lib/db";
 import {
   assertRateLimit,
@@ -54,8 +55,7 @@ const registerSchema = z
       .string()
       .trim()
       .toUpperCase()
-      .regex(/^[A-Z]{2}$/)
-      .default("US"),
+      .refine(isValidCountryCode, "Choose a valid country."),
     timeZone: timeZoneSchema.default("UTC"),
     acceptTerms: z.literal(true),
     acceptPrivacy: z.literal(true),

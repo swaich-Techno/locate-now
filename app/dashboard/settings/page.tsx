@@ -181,13 +181,25 @@ export default async function SettingsPage({
               </div>
               <div>
                 <dt>Country</dt>
-                <dd>{billing ? String(billing.company.country) : "Unavailable"}</dd>
+                <dd>
+                  {billing
+                    ? `${String(billing.company.countryName)} (${String(billing.company.country)})`
+                    : "Unavailable"}
+                </dd>
               </div>
               <div>
                 <dt>Billing region</dt>
                 <dd>
                   {billing
                     ? String(billing.company.billingRegion).replaceAll("_", " ")
+                    : "Unavailable"}
+                </dd>
+              </div>
+              <div>
+                <dt>Billing currency</dt>
+                <dd>
+                  {billing
+                    ? String(billing.company.billingCurrency)
                     : "Unavailable"}
                 </dd>
               </div>

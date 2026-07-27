@@ -6,6 +6,7 @@ import {
   requireSession,
   type AuthContext,
 } from "@/lib/auth";
+import { isValidCountryCode } from "@/lib/countries";
 import { dbConnect } from "@/lib/db";
 import {
   assertSameOrigin,
@@ -19,7 +20,6 @@ import {
 import {
   AddOnPack,
   BILLING_CURRENCIES,
-  BILLING_REGIONS,
   Coupon,
   FEATURE_KEYS,
 } from "@/models/billing";
@@ -51,7 +51,6 @@ import {
 const objectId = z.string().regex(/^[a-f\d]{24}$/i);
 const billingPeriodSchema = z.enum(["MONTHLY", "ANNUAL"]);
 const currencySchema = z.enum(BILLING_CURRENCIES);
-const regionSchema = z.enum(BILLING_REGIONS);
 
 const checkoutSchema = z
   .object({
@@ -268,8 +267,11 @@ const addOnPackUpdateSchema = z
 const billingProfileSchema = z
   .object({
     companyId: objectId,
-    region: regionSchema,
-    currency: currencySchema,
+    countryCode: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .refine(isValidCountryCode, "Choose a valid billing country."),
     billingAddress: z.string().trim().max(2000).optional(),
     taxIdentificationNumber: z.string().trim().max(120).optional(),
     taxConfigurationReviewed: z.boolean().optional(),
@@ -696,7 +698,7 @@ export async function handleBillingPost(
       auth,
       request,
       companyId: input.companyId,
-      action: "BILLING_REGION_ASSIGNED",
+      action: "BILLING_COUNTRY_ASSIGNED",
       entityType: "CompanyBillingProfile",
       entityId: profile._id.toString(),
       after: input,

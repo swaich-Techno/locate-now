@@ -1464,6 +1464,7 @@ p {
 }
 
 .auth-field input,
+.auth-field select,
 .create-form input,
 .create-form select,
 .copy-field input {
@@ -1481,12 +1482,14 @@ p {
 }
 
 .auth-field input:hover,
+.auth-field select:hover,
 .create-form input:hover,
 .create-form select:hover {
   border-color: #94bcb6;
 }
 
 .auth-field input:focus,
+.auth-field select:focus,
 .create-form input:focus,
 .create-form select:focus {
   border-color: var(--primary);
@@ -1497,6 +1500,36 @@ p {
 .auth-field small {
   color: var(--faint);
   font-size: 0.64rem;
+}
+
+.auth-field select {
+  padding-right: 42px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.auth-field select:invalid {
+  color: var(--faint);
+}
+
+.auth-country-helper {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  min-height: 18px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
+.auth-country-helper.is-supported {
+  color: #0f766e;
+}
+
+.auth-country-helper svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
 }
 
 .auth-password-control {
