@@ -13,6 +13,7 @@ import {
   Clipboard,
   Clock3,
   Copy,
+  Crosshair,
   CreditCard,
   ExternalLink,
   Gauge,
@@ -29,6 +30,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Share2,
   ShieldCheck,
   Square,
   Users,
@@ -36,6 +38,10 @@ import {
 } from "lucide-react";
 import { TrackingShareCard } from "@/components/tracking-share-card";
 import type { SessionUser } from "@/lib/auth";
+import {
+  formatCoordinatePair,
+  googleMapsPointUrl,
+} from "@/lib/location-coordinates";
 
 type LatestLocation = {
   latitude: number;
@@ -108,7 +114,7 @@ function accuracy(value?: number) {
 function statusLabel(item: TrackingItem, now: number) {
   if (item.status !== "ACTIVE") return item.status.toLowerCase();
   if (!item.latestLocation) return "link opened";
-  const age = now - new Date(item.latestLocation.receivedAt).getTime();
+  const age = now - new Date(item.latestLocation.capturedAt).getTime();
   return age <= 45_000 ? "live now" : "last seen";
 }
 
@@ -126,6 +132,13 @@ export function DashboardClient({ user }: { user: SessionUser }) {
   const [formError, setFormError] = useState("");
   const [createdLink, setCreatedLink] = useState("");
   const [copied, setCopied] = useState(false);
+  const [locationAction, setLocationAction] = useState<
+    "copy" | "share" | ""
+  >("");
+  const [locationShareStatus, setLocationShareStatus] = useState({
+    requestId: "",
+    message: "",
+  });
   const [billing, setBilling] = useState<BillingPeek | null>(null);
   const [lastRefresh, setLastRefresh] = useState<Date | null>(null);
   const [now, setNow] = useState(0);
@@ -185,7 +198,7 @@ export function DashboardClient({ user }: { user: SessionUser }) {
   const selected = items.find((item) => item.id === selectedId) ?? filtered[0] ?? items[0];
   const liveCount = items.filter((item) => {
     if (!item.latestLocation || item.status !== "ACTIVE") return false;
-    return now - new Date(item.latestLocation.receivedAt).getTime() <= 45_000;
+    return now - new Date(item.latestLocation.capturedAt).getTime() <= 45_000;
   }).length;
   const pendingCount = items.filter((item) => item.status === "ACTIVE" && !item.latestLocation).length;
 
@@ -223,6 +236,84 @@ export function DashboardClient({ user }: { user: SessionUser }) {
     await navigator.clipboard.writeText(createdLink);
     setCopied(true);
     window.setTimeout(() => setCopied(false), 2_000);
+  }
+
+  async function copyCoordinates(item: TrackingItem) {
+    if (!item.latestLocation || locationAction) return;
+    setLocationAction("copy");
+    setLocationShareStatus({ requestId: item.id, message: "" });
+    try {
+      await navigator.clipboard.writeText(
+        formatCoordinatePair(
+          item.latestLocation.latitude,
+          item.latestLocation.longitude,
+        ),
+      );
+      setLocationShareStatus({
+        requestId: item.id,
+        message: "Latest coordinates copied.",
+      });
+    } catch {
+      setLocationShareStatus({
+        requestId: item.id,
+        message:
+          "Clipboard access is unavailable. The coordinates remain visible for manual copying.",
+      });
+    } finally {
+      setLocationAction("");
+    }
+  }
+
+  async function shareLatestPoint(item: TrackingItem) {
+    if (!item.latestLocation || locationAction) return;
+    const coordinates = formatCoordinatePair(
+      item.latestLocation.latitude,
+      item.latestLocation.longitude,
+    );
+    const url = googleMapsPointUrl(
+      item.latestLocation.latitude,
+      item.latestLocation.longitude,
+    );
+
+    setLocationAction("share");
+    setLocationShareStatus({ requestId: item.id, message: "" });
+    try {
+      if (typeof navigator.share === "function") {
+        try {
+          await navigator.share({
+            title: `${item.driverName} latest location`,
+            text: `Latest recorded point for ${item.driverName}: ${coordinates}.`,
+            url,
+          });
+          setLocationShareStatus({
+            requestId: item.id,
+            message: "Latest point shared.",
+          });
+          return;
+        } catch (shareError) {
+          if (
+            shareError instanceof DOMException &&
+            shareError.name === "AbortError"
+          ) {
+            return;
+          }
+        }
+      }
+
+      await navigator.clipboard.writeText(url);
+      setLocationShareStatus({
+        requestId: item.id,
+        message: "Device sharing is unavailable, so the map link was copied.",
+      });
+    } catch {
+      setLocationShareStatus({
+        requestId: item.id,
+        message:
+          "This device could not share or copy the map link. Use Open map instead.",
+      });
+    } finally {
+      setLocationAction("");
+    }
   }
 
   async function endRequest(item: TrackingItem, action: "CANCEL" | "COMPLETE") {
@@ -301,7 +392,7 @@ export function DashboardClient({ user }: { user: SessionUser }) {
             <button className="icon-button" aria-label="Help"><CircleHelp size={19} /></button>
             <button className="icon-button notification-button" aria-label="Notifications"><Bell size={19} /><i /></button>
             <button className="primary-action compact" onClick={() => setShowCreate(true)}>
-              <Plus size={18} /> New tracking link
+              <Plus size={18} /> Create &amp; share link
             </button>
           </div>
         </header>
@@ -311,10 +402,10 @@ export function DashboardClient({ user }: { user: SessionUser }) {
             <div>
               <p className="eyebrow">LIVE OPERATIONS</p>
               <h1>Know where the work is moving.</h1>
-              <p>Create a consent-first tracking link, share it, and watch verified updates arrive.</p>
+              <p>Create a consent-first tracking link, share it, and watch location updates arrive.</p>
             </div>
             <button className="primary-action desktop-create" onClick={() => setShowCreate(true)}>
-              <Plus size={18} /> Create tracking link
+              <Plus size={18} /> Create &amp; share link
             </button>
           </div>
 
@@ -372,7 +463,10 @@ export function DashboardClient({ user }: { user: SessionUser }) {
                       type="button"
                       key={item.id}
                       className={`request-row ${selected?.id === item.id ? "is-selected" : ""}`}
-                      onClick={() => setSelectedId(item.id)}
+                      onClick={() => {
+                        setSelectedId(item.id);
+                        setLocationShareStatus({ requestId: "", message: "" });
+                      }}
                     >
                       <span className={`request-avatar status-${item.status.toLowerCase()}`}>
                         {item.driverName.slice(0, 1).toUpperCase()}
@@ -436,13 +530,93 @@ export function DashboardClient({ user }: { user: SessionUser }) {
                       </div>
                     )}
                     <div className="map-attribution-badge">
-                      <Activity size={15} /> {selected.pingCount} verified update{selected.pingCount === 1 ? "" : "s"}
+                      <Activity size={15} /> {selected.pingCount} location update{selected.pingCount === 1 ? "" : "s"}
                     </div>
                   </div>
+                  {selected.latestLocation && (
+                    <div className="coordinate-strip">
+                      <div className="coordinate-summary">
+                        <span className="coordinate-icon" aria-hidden="true">
+                          <Crosshair size={19} />
+                        </span>
+                        <div className="coordinate-copy">
+                          <small>LATEST STATIC POINT</small>
+                          <strong>
+                            {formatCoordinatePair(
+                              selected.latestLocation.latitude,
+                              selected.latestLocation.longitude,
+                            )}
+                          </strong>
+                          <span
+                            className={
+                              selected.latestLocation.queuedOffline
+                                ? "is-queued"
+                                : undefined
+                            }
+                          >
+                            Recorded {ago(selected.latestLocation.capturedAt, now)}.
+                            {selected.latestLocation.queuedOffline
+                              ? " Captured offline and delivered after reconnecting."
+                              : ""}{" "}
+                            Sharing sends this saved point, not live updates.
+                          </span>
+                        </div>
+                      </div>
+                      <div
+                        aria-label="Latest coordinate sharing options"
+                        className="coordinate-actions"
+                        role="group"
+                      >
+                        <button
+                          className="secondary-action compact"
+                          disabled={Boolean(locationAction)}
+                          onClick={() => void copyCoordinates(selected)}
+                          type="button"
+                        >
+                          {locationAction === "copy" ? (
+                            <LoaderCircle
+                              aria-hidden="true"
+                              className="is-spinning"
+                              size={16}
+                            />
+                          ) : (
+                            <Copy aria-hidden="true" size={16} />
+                          )}
+                          Copy coordinates
+                        </button>
+                        <button
+                          className="secondary-action compact"
+                          disabled={Boolean(locationAction)}
+                          onClick={() => void shareLatestPoint(selected)}
+                          type="button"
+                        >
+                          {locationAction === "share" ? (
+                            <LoaderCircle
+                              aria-hidden="true"
+                              className="is-spinning"
+                              size={16}
+                            />
+                          ) : (
+                            <Share2 aria-hidden="true" size={16} />
+                          )}
+                          Share latest point
+                        </button>
+                      </div>
+                      <span
+                        aria-live="polite"
+                        className="coordinate-status"
+                        role="status"
+                      >
+                        {locationShareStatus.requestId === selected.id
+                          ? locationShareStatus.message
+                          : ""}
+                      </span>
+                    </div>
+                  )}
                   <div className="location-detail">
                     <div>
                       <small>LAST UPDATE</small>
-                      <strong>{selected.latestLocation ? ago(selected.latestLocation.receivedAt, now) : "Waiting"}</strong>
+                      <strong>{selected.latestLocation ? ago(selected.latestLocation.capturedAt, now) : "Waiting"}</strong>
                     </div>
                     <div>
                       <small>ACCURACY</small>
@@ -512,7 +686,7 @@ export function DashboardClient({ user }: { user: SessionUser }) {
                 <button className="secondary-action" type="button" onClick={() => setShowCreate(false)}>Cancel</button>
                 <button className="primary-action" disabled={creating} type="submit">
                   {creating ? <LoaderCircle size={18} className="is-spinning" /> : <Link2 size={18} />}
-                  {creating ? "Creating…" : "Create secure link"}
+                  {creating ? "Creating…" : "Create & share secure link"}
                 </button>
               </div>
             </form>
@@ -526,7 +700,10 @@ export function DashboardClient({ user }: { user: SessionUser }) {
             <span className="success-check"><Check size={28} /></span>
             <p className="eyebrow">LINK READY</p>
             <h2 id="ready-title">Send it to the driver.</h2>
-            <p>One request was counted against your plan. The link is private, expiring, and bound to this assignment.</p>
+            <p>
+              Share or copy this private, expiring link now. For security, it
+              cannot be recovered after you close this window.
+            </p>
             <label className="copy-field">
               <span className="sr-only">Tracking link</span>
               <input readOnly value={createdLink} />

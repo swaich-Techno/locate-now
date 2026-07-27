@@ -72,7 +72,7 @@ export async function GET(
     const { token } = await context.params;
     const record = await resolveRequest(token);
     const company = await Company.findById(record.companyId)
-      .select("name dataRetentionDays")
+      .select("name dataRetentionDays status")
       .lean();
     if (!company || company.status === "SUSPENDED") {
       throw new HttpError(

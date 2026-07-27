@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { Types } from "mongoose";
 import { z } from "zod";
 import { requireCompanySession } from "@/lib/auth";
 import { dbConnect } from "@/lib/db";
@@ -59,7 +60,12 @@ export async function GET(request: Request) {
     const ids = requests.map((item) => item._id);
     const latestRows = ids.length
       ? await LocationPing.aggregate([
-          { $match: { trackingRequestId: { $in: ids } } },
+          {
+            $match: {
+              companyId: new Types.ObjectId(session.companyId),
+              trackingRequestId: { $in: ids },
+            },
+          },
           { $sort: { capturedAt: -1 } },
           {
             $group: {

@@ -2454,6 +2454,89 @@ p {
   font-weight: 700;
 }
 
+.coordinate-strip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 18px;
+  padding: 14px 17px;
+  background: var(--primary-pale);
+  border-top: 1px solid #b9eee5;
+}
+
+.coordinate-summary {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 11px;
+}
+
+.coordinate-icon {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  color: var(--primary);
+  background: #fff;
+  border: 1px solid #b9eee5;
+  border-radius: 10px;
+}
+
+.coordinate-copy {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.coordinate-copy small {
+  color: var(--primary-strong);
+  font-size: 0.55rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.coordinate-copy strong {
+  color: var(--ink-strong);
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.coordinate-copy span {
+  color: var(--muted);
+  font-size: 0.61rem;
+  line-height: 1.45;
+}
+
+.coordinate-copy span.is-queued {
+  color: var(--warning);
+  font-weight: 650;
+}
+
+.coordinate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.coordinate-actions .secondary-action {
+  min-height: 44px;
+  padding-inline: 12px;
+  white-space: nowrap;
+}
+
+.coordinate-status {
+  min-height: 1em;
+  grid-column: 1 / -1;
+  color: var(--primary-strong);
+  font-size: 0.59rem;
+  font-weight: 650;
+  text-align: right;
+}
+
 .location-detail {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -3671,6 +3754,26 @@ p {
     min-height: 330px;
   }
 
+  .coordinate-strip {
+    grid-template-columns: 1fr;
+    padding: 14px;
+  }
+
+  .coordinate-actions {
+    width: 100%;
+    justify-content: stretch;
+  }
+
+  .coordinate-actions > * {
+    min-width: 0;
+    flex: 1 1 180px;
+  }
+
+  .coordinate-status {
+    grid-column: auto;
+    text-align: left;
+  }
+
   .location-detail {
     grid-template-columns: 1fr 1fr;
   }
@@ -3785,6 +3888,10 @@ p {
 
   .metric-row {
     grid-template-columns: 1fr;
+  }
+
+  .coordinate-actions > * {
+    flex-basis: 100%;
   }
 
   .track-language > svg:first-child {

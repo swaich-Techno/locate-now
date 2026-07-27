@@ -16,7 +16,9 @@ It creates secure, expiring tracking links, collects foreground browser geolocat
 - Cryptographically random tracking links stored as one-way hashes
 - On-device QR generation, native share-sheet support, and QR download
 - Continuous foreground geolocation with an offline queue
-- Five-second dispatch polling and Google Maps links
+- Five-second dispatch polling, six-decimal coordinates, and Google Maps links
+- Company-side coordinate copying and static-point sharing with native-share
+  and clipboard fallbacks
 - Automatic plan-based location retention
 - Team and branch limits enforced on server APIs
 - Starter, Business, Professional, and manual Enterprise plans
@@ -119,9 +121,13 @@ npm run build
 3. From `/dashboard`, create a tracking link.
 4. Open the link on a phone over HTTPS.
 5. Tap **Start live sharing**, allow precise location, and keep the page open.
-6. Return to the dashboard and confirm the map and freshness update.
-7. Open Billing, choose a paid plan, and complete the clearly labeled simulated transaction.
-8. Sign in with `SUPER_ADMIN_EMAIL` and the one-time password represented by
+6. Return to the dashboard and confirm the map, reported coordinates, and
+   captured-time freshness update.
+7. Copy the coordinates, share the latest static Maps link, and confirm the
+   shared point matches the dashboard without exposing the driver tracking
+   token.
+8. Open Billing, choose a paid plan, and complete the clearly labeled simulated transaction.
+9. Sign in with `SUPER_ADMIN_EMAIL` and the one-time password represented by
    `SUPER_ADMIN_PASSWORD_HASH` to provision the platform admin, then enroll 2FA
    from **Login security**. The environment credential is not an alternate
    password after the database account exists.

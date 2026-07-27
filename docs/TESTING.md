@@ -50,10 +50,19 @@ Use two devices or two browser windows.
 4. Open it on a phone using the deployed HTTPS URL.
 5. Verify the page identifies the requesting company, the assignment, and the expiry before GPS starts.
 6. Tap **Start live sharing** and approve precise browser location.
-7. Verify the dashboard changes from awaiting response to live and receives newer timestamps every few seconds.
-8. Disable the phone network briefly, move, and restore connectivity. Verify the page reports queued updates and later sends them.
-9. End sharing. Verify the token returns a closed state and rejects more pings.
-10. Verify another company account cannot read or modify this request.
+7. Verify the dashboard changes from awaiting response to live, shows
+   latitude/longitude to six decimal places, and uses the capture time for
+   freshness.
+8. Use **Copy coordinates** and **Share latest point**. Confirm the shared
+   Google Maps URL represents the same static point and does not expose the
+   private driver tracking token.
+9. Disable the phone network briefly, move, and restore connectivity. Verify
+   the page reports queued updates, later sends them, and labels the dashboard
+   point as captured offline.
+10. Repeat the offline step, but press **Stop sharing** before reconnecting.
+    Confirm the queued coordinates are discarded and never delivered later.
+11. End sharing. Verify the token returns a closed state and rejects more pings.
+12. Verify another company account cannot read or modify this request.
 
 Expected browser behavior: foreground updates continue while the page is visible. Background/locked-screen behavior is not guaranteed.
 

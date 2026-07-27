@@ -174,6 +174,7 @@ export function TrackingClient({ token }: { token: string }) {
   const stateRef = useRef<TrackState>("loading");
   const c = copy[language];
   const queueKey = `locate-now-queue-${token.slice(0, 12)}`;
+  const sequenceKey = `locate-now-sequence-${token.slice(0, 12)}`;
 
   const changeState = useCallback((next: TrackState) => {
     stateRef.current = next;
@@ -189,7 +190,16 @@ export function TrackingClient({ token }: { token: string }) {
     }
   }, [queueKey]);
 
+  const clearQueue = useCallback(() => {
+    try {
+      localStorage.removeItem(queueKey);
+    } catch {
+      // Clearing the active watch still stops new readings if storage is unavailable.
+    }
+  }, [queueKey]);
+
   const saveQueue = useCallback((payload: Reading) => {
+    if (stateRef.current === "closed") return;
     try {
       const queue = readQueue();
       queue.push({ ...payload, queuedOffline: true });
@@ -236,19 +246,25 @@ export function TrackingClient({ token }: { token: string }) {
   }, [changeState, queueKey, saveQueue, token]);
 
   const flushQueue = useCallback(async () => {
+    const sharingEnded = () => stateRef.current === "closed";
+    if (sharingEnded()) {
+      clearQueue();
+      return;
+    }
     if (!navigator.onLine) return;
     const queue = readQueue();
     if (!queue.length) return;
     const remaining: Reading[] = [];
     for (const payload of queue) {
+      if (sharingEnded()) break;
       const delivered = await sendReading(payload, true);
-      if (!delivered && stateRef.current !== "closed") {
+      if (!delivered && !sharingEnded()) {
         remaining.push(payload);
       }
-      if (stateRef.current === "closed") break;
+      if (sharingEnded()) break;
     }
     try {
-      if (stateRef.current === "closed") {
+      if (sharingEnded()) {
         localStorage.removeItem(queueKey);
       } else {
         localStorage.setItem(queueKey, JSON.stringify(remaining));
@@ -256,10 +272,19 @@ export function TrackingClient({ token }: { token: string }) {
     } catch {
       // Ignore unavailable storage.
     }
-  }, [queueKey, readQueue, sendReading]);
+  }, [clearQueue, queueKey, readQueue, sendReading]);
 
   useEffect(() => {
     deviceRef.current = deviceId();
+    try {
+      const storedSequence = Number(localStorage.getItem(sequenceKey) ?? 0);
+      sequenceRef.current =
+        Number.isSafeInteger(storedSequence) && storedSequence >= 0
+          ? storedSequence
+          : 0;
+    } catch {
+      sequenceRef.current = 0;
+    }
     if ("serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js");
 
     void fetch(`/api/track/${token}`, { cache: "no-store" })
@@ -279,7 +304,7 @@ export function TrackingClient({ token }: { token: string }) {
 
     const handleOnline = () => {
       setOnline(true);
-      void flushQueue();
+      if (stateRef.current !== "closed") void flushQueue();
     };
     const handleOffline = () => setOnline(false);
     window.addEventListener("online", handleOnline);
@@ -289,7 +314,7 @@ export function TrackingClient({ token }: { token: string }) {
       window.removeEventListener("offline", handleOffline);
       if (watchRef.current !== null) navigator.geolocation.clearWatch(watchRef.current);
     };
-  }, [changeState, flushQueue, token]);
+  }, [changeState, flushQueue, sequenceKey, token]);
 
   function startSharing() {
     if (!("geolocation" in navigator)) {
@@ -298,6 +323,7 @@ export function TrackingClient({ token }: { token: string }) {
     }
     if (watchRef.current !== null) navigator.geolocation.clearWatch(watchRef.current);
     bestAccuracyRef.current = Number.POSITIVE_INFINITY;
+    lastSentRef.current = 0;
     changeState("locating");
     setError("");
 
@@ -306,13 +332,18 @@ export function TrackingClient({ token }: { token: string }) {
         const now = Date.now();
         const improvedBy = bestAccuracyRef.current - position.coords.accuracy;
         const shouldSend =
-          !reading ||
+          lastSentRef.current === 0 ||
           now - lastSentRef.current >= 10_000 ||
           improvedBy >= 10;
         if (!shouldSend) return;
         bestAccuracyRef.current = Math.min(bestAccuracyRef.current, position.coords.accuracy);
         lastSentRef.current = now;
-        sequenceRef.current += 1;
+        sequenceRef.current = Math.max(sequenceRef.current + 1, now);
+        try {
+          localStorage.setItem(sequenceKey, String(sequenceRef.current));
+        } catch {
+          // The timestamp floor still avoids resetting to a low sequence in this session.
+        }
         const payload: Reading = {
           deviceId: deviceRef.current,
           latitude: position.coords.latitude,
@@ -341,6 +372,8 @@ export function TrackingClient({ token }: { token: string }) {
   }
 
   async function stopSharing() {
+    changeState("closed");
+    clearQueue();
     if (watchRef.current !== null) {
       navigator.geolocation.clearWatch(watchRef.current);
       watchRef.current = null;
@@ -351,8 +384,8 @@ export function TrackingClient({ token }: { token: string }) {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ action: "COMPLETE" }),
       });
-    } finally {
-      changeState("closed");
+    } catch {
+      // Sharing has still stopped locally and queued coordinates stay discarded.
     }
   }
 
