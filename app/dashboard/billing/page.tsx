@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { getSession } from "@/lib/auth";
+import { getActiveSession } from "@/lib/auth";
 import { WorkspaceFrame } from "@/components/workspace-frame";
 import { BillingClient } from "./billing-client";
 import "./billing.css";
@@ -14,7 +14,7 @@ export const metadata: Metadata = {
 export const dynamic = "force-dynamic";
 
 export default async function BillingPage() {
-  const session = await getSession();
+  const session = await getActiveSession();
   if (!session) redirect("/login");
   if (session.role === "SUPER_ADMIN") redirect("/admin/billing");
   if (session.role !== "COMPANY_ADMIN") redirect("/dashboard");

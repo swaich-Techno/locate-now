@@ -14,6 +14,32 @@ npm run build
 
 The billing suite covers domain calculations, trial and grace access, quotas, monthly windows, annual allowances, downgrade blockers, coupon math, add-on entitlement, regional pricing, webhook signatures, idempotent consumption behavior, and required model isolation/indexes.
 
+The authentication suite also checks the RFC 6238 TOTP profile, clock window,
+user-bound secret encryption, tamper rejection, and high-entropy recovery-code
+normalization.
+
+## Account security
+
+1. Log in with a password and open `/account/security`.
+2. Scan the QR code with a standards-based authenticator and confirm a current
+   six-digit code.
+3. Save the recovery codes, sign out, and verify password login pauses at the
+   two-factor screen before any dashboard session is created.
+4. Confirm a current authenticator code works once and cannot be replayed in
+   the same 30-second step.
+5. Confirm one recovery code works once and is rejected on reuse.
+6. If Google or LinkedIn is configured, verify social sign-in also pauses at
+   the same second-factor screen.
+7. Disable 2FA with the current password and a fresh factor code; confirm all
+   previous sessions are revoked.
+8. Request a reset from `/forgot-password`. The visible response must be
+   identical for registered and unknown email addresses.
+9. Use the emailed link once, verify it expires after 30 minutes, and confirm
+   the old password and all pre-reset sessions stop working.
+
+Password-reset email delivery requires `RESEND_API_KEY` and a verified
+`PASSWORD_RESET_EMAIL_FROM` sender.
+
 ## Live tracking
 
 Use two devices or two browser windows.

@@ -27,6 +27,7 @@ type LoginPageProps = {
   searchParams: Promise<{
     next?: string | string[];
     oauth_error?: string | string[];
+    two_factor?: string | string[];
   }>;
 };
 
@@ -43,6 +44,8 @@ export default async function LoginPage({
     firstQueryValue(query.oauth_error),
   );
   const socialProviders = getOAuthProviderAvailability();
+  const initialTwoFactor =
+    firstQueryValue(query.two_factor) === "required";
 
   return (
     <main className="auth-shell">
@@ -127,6 +130,7 @@ export default async function LoginPage({
           </p>
           <AuthForm
             initialError={initialError}
+            initialTwoFactor={initialTwoFactor}
             mode="login"
             nextPath={nextPath}
             socialProviders={socialProviders}

@@ -17,7 +17,7 @@ import {
   UserRoundCog,
 } from "lucide-react";
 import { WorkspaceFrame } from "@/components/workspace-frame";
-import { getSession } from "@/lib/auth";
+import { getActiveSession } from "@/lib/auth";
 import { getBillingSummary } from "@/lib/billing/service";
 import { dbConnect } from "@/lib/db";
 import {
@@ -56,7 +56,7 @@ function firstQueryValue(value: string | string[] | undefined) {
 export default async function SettingsPage({
   searchParams,
 }: SettingsPageProps) {
-  const session = await getSession();
+  const session = await getActiveSession();
   if (!session) redirect("/login");
   if (session.role === "SUPER_ADMIN") redirect("/admin/billing");
 
@@ -299,13 +299,31 @@ export default async function SettingsPage({
               </div>
             </dl>
             {session.role === "COMPANY_ADMIN" ? (
-              <Link className="secondary-action compact" href="/dashboard/team">
-                Review team access
-              </Link>
+              <>
+                <Link className="secondary-action compact" href="/dashboard/team">
+                  Review team access
+                </Link>
+                <Link
+                  className="secondary-action compact"
+                  href="/account/security"
+                >
+                  <ShieldCheck aria-hidden="true" size={16} />
+                  Manage two-factor security
+                </Link>
+              </>
             ) : (
-              <p className="wp-card-note">
-                A company administrator manages your role and workspace access.
-              </p>
+              <>
+                <p className="wp-card-note">
+                  A company administrator manages your role and workspace access.
+                </p>
+                <Link
+                  className="secondary-action compact"
+                  href="/account/security"
+                >
+                  <ShieldCheck aria-hidden="true" size={16} />
+                  Manage two-factor security
+                </Link>
+              </>
             )}
           </article>
 

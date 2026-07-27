@@ -24,6 +24,10 @@ import {
   verifyOAuthProfile,
 } from "@/lib/oauth";
 import {
+  applyTwoFactorChallengeCookie,
+  createTwoFactorChallenge,
+} from "@/lib/two-factor";
+import {
   AuditLog,
   Company,
   OAuthIdentity,
@@ -56,6 +60,7 @@ function callbackRedirect(
   request: NextRequest,
   provider: OAuthProvider,
   destination: string,
+  twoFactorToken?: string,
 ) {
   const response = NextResponse.redirect(
     new URL(destination, request.url),
@@ -73,6 +78,9 @@ function callbackRedirect(
   });
   response.headers.set("cache-control", "no-store");
   response.headers.set("referrer-policy", "no-referrer");
+  if (twoFactorToken) {
+    applyTwoFactorChallengeCookie(response, twoFactorToken);
+  }
   return response;
 }
 
@@ -116,6 +124,12 @@ async function assertUserAvailable(
     throw new OAuthFlowError(
       "account_unavailable",
       "This account is unavailable.",
+    );
+  }
+  if (user.mustChangePassword) {
+    throw new OAuthFlowError(
+      "password_change_required",
+      "A password change is required.",
     );
   }
 
@@ -375,7 +389,24 @@ export async function GET(
             provider,
           );
 
-    if (transaction.intent === "login") {
+    const destination =
+      transaction.intent === "link"
+        ? `/dashboard/settings?oauth=linked&provider=${provider}`
+        : roleAwarePostLoginPath(
+            resolved.user.role,
+            transaction.returnTo,
+          );
+    let twoFactorToken: string | undefined;
+    if (
+      transaction.intent === "login" &&
+      resolved.user.twoFactorEnabled
+    ) {
+      twoFactorToken = await createTwoFactorChallenge(
+        resolved.user,
+        "oauth",
+        destination,
+      );
+    } else if (transaction.intent === "login") {
       resolved.user.lastLoginAt = new Date();
       await resolved.user.save();
       const session = toSessionUser(resolved.user, {
@@ -400,7 +431,9 @@ export async function GET(
         action:
           transaction.intent === "link"
             ? "OIDC_IDENTITY_LINKED"
-            : "OIDC_LOGIN_SUCCEEDED",
+            : twoFactorToken
+              ? "OIDC_PRIMARY_FACTOR_SUCCEEDED"
+              : "OIDC_LOGIN_SUCCEEDED",
         metadata: {
           provider,
           newlyLinked: resolved.newlyLinked,
@@ -408,7 +441,7 @@ export async function GET(
         },
       },
     ];
-    if (transaction.intent === "login") {
+    if (transaction.intent === "login" && !twoFactorToken) {
       auditEntries.push({
         ...auditBase,
         action: "USER_LOGGED_IN",
@@ -418,17 +451,27 @@ export async function GET(
           newlyLinked: false,
         },
       });
+    } else if (transaction.intent === "login") {
+      auditEntries.push({
+        ...auditBase,
+        action: "TWO_FACTOR_CHALLENGE_CREATED",
+        metadata: {
+          method: "OIDC",
+          provider,
+          newlyLinked: false,
+        },
+      });
     }
     await AuditLog.insertMany(auditEntries).catch(() => undefined);
 
-    const destination =
-      transaction.intent === "link"
-        ? `/dashboard/settings?oauth=linked&provider=${provider}`
-        : roleAwarePostLoginPath(
-            resolved.user.role,
-            transaction.returnTo,
-          );
-    return callbackRedirect(request, provider, destination);
+    return callbackRedirect(
+      request,
+      provider,
+      twoFactorToken
+        ? "/login?two_factor=required"
+        : destination,
+      twoFactorToken,
+    );
   } catch (error) {
     failureCode =
       error instanceof OAuthFlowError

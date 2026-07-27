@@ -14,6 +14,11 @@ import {
   readJson,
 } from "@/lib/http";
 import { roleAwarePostLoginPath } from "@/lib/oauth";
+import {
+  assertDurableAuthRateLimit,
+  createTwoFactorChallenge,
+  setTwoFactorChallengeCookie,
+} from "@/lib/two-factor";
 import { AuditLog } from "@/models";
 
 export const runtime = "nodejs";
@@ -36,13 +41,54 @@ export async function POST(request: Request) {
       windowMs: 15 * 60 * 1_000,
     });
     const input = await readJson(request, loginSchema);
+    await Promise.all([
+      assertDurableAuthRateLimit("login-ip", ipAddress, {
+        limit: 20,
+        windowMs: 15 * 60 * 1_000,
+      }),
+      assertDurableAuthRateLimit(
+        "login-account-and-ip",
+        `${input.email}:${ipAddress}`,
+        {
+        limit: 10,
+        windowMs: 15 * 60 * 1_000,
+        },
+      ),
+    ]);
     const user = await authenticateCredentials(input.email, input.password);
-    const session = toSessionUser(user, { method: "password" });
     const redirectTo = roleAwarePostLoginPath(
-      session.role,
+      user.role,
       input.next ?? null,
     );
 
+    if (user.twoFactorEnabled) {
+      const challengeToken = await createTwoFactorChallenge(
+        user,
+        "password",
+        redirectTo,
+      );
+      await setTwoFactorChallengeCookie(challengeToken);
+      await AuditLog.create({
+        companyId: user.companyId ?? null,
+        actorId: user._id,
+        actorEmail: user.email,
+        actorRole: user.role,
+        action: "TWO_FACTOR_CHALLENGE_CREATED",
+        entityType: "User",
+        entityId: user._id.toString(),
+        ipAddress,
+        userAgent: getUserAgent(request),
+        metadata: { primaryMethod: "PASSWORD" },
+      }).catch(() => undefined);
+      return jsonSuccess({
+        requiresTwoFactor: true,
+        redirectTo,
+      });
+    }
+
+    user.lastLoginAt = new Date();
+    await user.save();
+    const session = toSessionUser(user, { method: "password" });
     await setSessionCookie(session);
     await AuditLog.create({
       companyId: user.companyId ?? null,

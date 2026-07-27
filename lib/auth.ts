@@ -20,6 +20,8 @@ const SESSION_ISSUER = "locate-now";
 const SESSION_AUDIENCE = "locate-now-web";
 const DEFAULT_COOKIE_NAME = "locate_now_session";
 const DEFAULT_SESSION_SECONDS = 7 * 24 * 60 * 60;
+const DUMMY_PASSWORD_HASH =
+  "$2b$12$dDo3cGkTm.GiQx3qbiJX7.ii9LfPWxvFH3nazpyc/8kTPT7apVJ4m";
 
 export const COMPANY_ROLES = ["COMPANY_ADMIN", "DISPATCH"] as const;
 
@@ -34,6 +36,7 @@ export interface SessionUser {
   sessionVersion: number;
   authMethod: AuthMethod;
   authenticatedAt: number;
+  twoFactorVerifiedAt?: number;
   sessionId: string;
 }
 
@@ -133,6 +136,7 @@ export function toSessionUser(
   authentication: {
     method?: AuthMethod;
     authenticatedAt?: number;
+    twoFactorVerifiedAt?: number;
     sessionId?: string;
   } = {},
 ): SessionUser {
@@ -145,6 +149,7 @@ export function toSessionUser(
     sessionVersion: user.sessionVersion,
     authMethod: authentication.method ?? "password",
     authenticatedAt: authentication.authenticatedAt ?? Date.now(),
+    twoFactorVerifiedAt: authentication.twoFactorVerifiedAt,
     sessionId:
       authentication.sessionId ??
       randomBytes(16).toString("base64url"),
@@ -161,6 +166,10 @@ export async function signSession(user: SessionUser): Promise<string> {
     sessionVersion: user.sessionVersion,
     authMethod: user.authMethod,
     authTime: user.authenticatedAt,
+    mfaTime: user.twoFactorVerifiedAt,
+    amr: user.twoFactorVerifiedAt
+      ? [user.authMethod, "totp"]
+      : [user.authMethod],
   })
     .setProtectedHeader({ alg: "HS256", typ: "JWT" })
     .setSubject(user.id)
@@ -201,6 +210,12 @@ export async function verifySessionToken(token: string): Promise<SessionUser> {
   if (!Number.isFinite(authenticatedAt) || authenticatedAt <= 0) {
     throw new Error("Invalid authentication time.");
   }
+  const twoFactorVerifiedAt =
+    typeof payload.mfaTime === "number" &&
+    Number.isFinite(payload.mfaTime) &&
+    payload.mfaTime > 0
+      ? payload.mfaTime
+      : undefined;
   const sessionId =
     typeof payload.jti === "string" && payload.jti
       ? payload.jti
@@ -216,6 +231,7 @@ export async function verifySessionToken(token: string): Promise<SessionUser> {
     sessionVersion: payload.sessionVersion,
     authMethod,
     authenticatedAt,
+    twoFactorVerifiedAt,
     sessionId,
   };
 }
@@ -309,6 +325,20 @@ export async function requireSession(
       "Your session has changed. Sign in again.",
     );
   }
+  if (user.twoFactorEnabled && !session.twoFactorVerifiedAt) {
+    throw new HttpError(
+      401,
+      "TWO_FACTOR_REQUIRED",
+      "Complete two-factor authentication to continue.",
+    );
+  }
+  if (user.mustChangePassword) {
+    throw new HttpError(
+      403,
+      "PASSWORD_CHANGE_REQUIRED",
+      "Set a new password with Forgot password before continuing.",
+    );
+  }
 
   if (allowedRoles && !allowedRoles.includes(user.role)) {
     throw new HttpError(
@@ -341,6 +371,7 @@ export async function requireSession(
   const current = toSessionUser(user, {
     method: session.authMethod,
     authenticatedAt: session.authenticatedAt,
+    twoFactorVerifiedAt: session.twoFactorVerifiedAt,
     sessionId: session.sessionId,
   });
   return {
@@ -348,6 +379,16 @@ export async function requireSession(
     isSuperAdmin: current.role === "SUPER_ADMIN",
     isCompanyAdmin: current.role === "COMPANY_ADMIN",
   };
+}
+
+export async function getActiveSession(
+  allowedRoles?: readonly UserRole[],
+): Promise<AuthContext | null> {
+  try {
+    return await requireSession(undefined, allowedRoles);
+  } catch {
+    return null;
+  }
 }
 
 export async function requireCompanySession(
@@ -372,17 +413,33 @@ async function verifyBootstrapCredentials(
   const configuredEmail = normalizeEmail(
     process.env.SUPER_ADMIN_EMAIL?.trim() ?? "",
   );
-  if (!configuredEmail || normalizeEmail(email) !== configuredEmail) {
-    return false;
-  }
+  const candidateEmailHash = createHash("sha256")
+    .update(normalizeEmail(email), "utf8")
+    .digest("hex");
+  const configuredEmailHash = createHash("sha256")
+    .update(configuredEmail, "utf8")
+    .digest("hex");
+  const emailMatches =
+    Boolean(configuredEmail) &&
+    constantTimeTextEqual(candidateEmailHash, configuredEmailHash);
 
   const configuredHash = process.env.SUPER_ADMIN_PASSWORD_HASH?.trim();
-  if (configuredHash) return verifyPassword(password, configuredHash);
+  if (configuredHash) {
+    const passwordMatches = await verifyPassword(
+      password,
+      configuredHash,
+    );
+    return emailMatches && passwordMatches;
+  }
 
+  await verifyPassword(password, DUMMY_PASSWORD_HASH);
+  if (process.env.NODE_ENV === "production") return false;
   const configuredPassword = process.env.SUPER_ADMIN_PASSWORD;
-  return configuredPassword
-    ? constantTimeTextEqual(password, configuredPassword)
-    : false;
+  return Boolean(
+    emailMatches &&
+      configuredPassword &&
+      constantTimeTextEqual(password, configuredPassword),
+  );
 }
 
 async function bootstrapSuperAdmin(
@@ -398,34 +455,30 @@ async function bootstrapSuperAdmin(
     process.env.SUPER_ADMIN_NAME?.trim().slice(0, 100) || "Locate Now Admin";
   const now = new Date();
 
-  return User.findOneAndUpdate(
-    { email: normalizedEmail },
-    {
-      $set: {
-        companyId: null,
-        fullName,
-        passwordHash,
-        role: "SUPER_ADMIN",
-        status: "ACTIVE",
-        suspendedAt: null,
-        suspensionReason: null,
-        lastLoginAt: now,
-      },
-      $setOnInsert: {
-        sessionVersion: 1,
-        locale: "en",
-        timeZone: "UTC",
-        termsAcceptedAt: now,
-        privacyAcceptedAt: now,
-      },
-    },
-    {
-      new: true,
-      upsert: true,
-      runValidators: true,
-      setDefaultsOnInsert: true,
-    },
-  );
+  try {
+    return await User.create({
+      companyId: null,
+      fullName,
+      email: normalizedEmail,
+      passwordHash,
+      role: "SUPER_ADMIN",
+      status: "ACTIVE",
+      sessionVersion: 1,
+      locale: "en",
+      timeZone: "UTC",
+      termsAcceptedAt: now,
+      privacyAcceptedAt: now,
+      lastLoginAt: null,
+    });
+  } catch (error) {
+    const duplicate =
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      (error as { code?: unknown }).code === 11000;
+    if (duplicate) return null;
+    throw error;
+  }
 }
 
 export async function authenticateCredentials(
@@ -433,13 +486,20 @@ export async function authenticateCredentials(
   password: string,
 ): Promise<UserDocument> {
   await dbConnect();
-
-  const superAdmin = await bootstrapSuperAdmin(email, password);
-  if (superAdmin) return superAdmin;
-
-  const user = await User.findOne({ email: normalizeEmail(email) }).select(
+  const normalizedEmail = normalizeEmail(email);
+  let user = await User.findOne({ email: normalizedEmail }).select(
     "+passwordHash",
   );
+  if (!user) {
+    user = await bootstrapSuperAdmin(email, password);
+    if (!user) {
+      throw new HttpError(
+        401,
+        "INVALID_CREDENTIALS",
+        "The email or password is incorrect.",
+      );
+    }
+  }
   const valid =
     Boolean(user?.passwordHash) &&
     (await verifyPassword(password, user?.passwordHash ?? ""));
@@ -471,8 +531,13 @@ export async function authenticateCredentials(
       );
     }
   }
+  if (user.mustChangePassword) {
+    throw new HttpError(
+      403,
+      "PASSWORD_CHANGE_REQUIRED",
+      "Use Forgot password to replace your temporary password before signing in.",
+    );
+  }
 
-  user.lastLoginAt = new Date();
-  await user.save();
   return user;
 }

@@ -1579,6 +1579,71 @@ p {
   font-size: 0.65rem;
 }
 
+.auth-forgot-link {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  color: var(--primary);
+  font-size: 0.7rem;
+  font-weight: 750;
+  text-underline-offset: 3px;
+}
+
+.auth-two-factor-form {
+  gap: 18px;
+}
+
+.auth-two-factor-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px;
+  background: var(--primary-pale);
+  border: 1px solid #b9ddd7;
+  border-radius: 11px;
+}
+
+.auth-two-factor-icon {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  flex: 0 0 40px;
+  place-items: center;
+  color: var(--primary);
+  background: #fff;
+  border: 1px solid #b9ddd7;
+  border-radius: 10px;
+}
+
+.auth-two-factor-heading strong {
+  display: block;
+  color: var(--ink);
+  font-size: 0.82rem;
+}
+
+.auth-two-factor-heading p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.69rem;
+  line-height: 1.55;
+}
+
+.auth-two-factor-back {
+  min-height: 44px;
+  padding: 0 12px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font-size: 0.72rem;
+  font-weight: 750;
+}
+
+.auth-two-factor-back:hover:not(:disabled) {
+  color: var(--primary);
+  background: var(--primary-pale);
+}
+
 .auth-error,
 .form-error,
 .inline-alert {

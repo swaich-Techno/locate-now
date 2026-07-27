@@ -27,6 +27,7 @@ export type OAuthFailureCode =
   | "identity_conflict"
   | "invalid_callback"
   | "link_email_mismatch"
+  | "password_change_required"
   | "provider_denied"
   | "provider_error"
   | "provider_unavailable"
@@ -715,6 +716,8 @@ export function oauthErrorMessage(code: string | undefined): string {
       return "That social account is already linked to another Locate Now user.";
     case "link_email_mismatch":
       return "Use the same verified email as your Locate Now account when linking.";
+    case "password_change_required":
+      return "Use Forgot password to replace your temporary password before social sign-in.";
     case "provider_denied":
       return "Social sign-in was cancelled before access was granted.";
     case "provider_unavailable":

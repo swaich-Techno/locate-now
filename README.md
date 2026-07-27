@@ -8,6 +8,9 @@ It creates secure, expiring tracking links, collects foreground browser geolocat
 
 - Company registration with a 14-day / 25-request free trial
 - Password authentication with bcrypt and signed HTTP-only session cookies
+- Authenticator-app two-factor authentication with encrypted secrets,
+  replay protection, and one-time recovery codes
+- Enumeration-safe, single-use password reset links with session revocation
 - Explicitly linked Google and LinkedIn OpenID Connect sign-in
 - Company-admin, dispatcher, and Locate Now platform-admin roles
 - Cryptographically random tracking links stored as one-way hashes
@@ -51,6 +54,9 @@ Set at minimum:
 MONGODB_URI=mongodb+srv://...
 MONGODB_DB_NAME=locate_now
 AUTH_SECRET=a-random-value-with-at-least-32-characters
+AUTH_RATE_LIMIT_SECRET=a-different-random-value-with-at-least-32-characters
+TWO_FACTOR_ENCRYPTION_SECRET=a-dedicated-random-value-with-at-least-32-characters
+TWO_FACTOR_RECOVERY_SECRET=another-dedicated-random-value-with-at-least-32-characters
 OAUTH_TRANSACTION_SECRET=a-different-random-value-with-at-least-32-characters
 NEXT_PUBLIC_APP_URL=http://localhost:3000
 BILLING_TEST_MODE=true
@@ -82,6 +88,19 @@ methods**. Locate Now never attaches a provider based only on a matching email;
 the connection requires a recent authenticated session and the same verified
 email address.
 
+## Account security and password reset
+
+Signed-in users can enroll an authenticator app at `/account/security`.
+Enrollment shows recovery codes once; store them outside the browser. Enabling
+or disabling 2FA revokes prior sessions, and an enabled account must complete
+the second factor after either password or social sign-in.
+
+Password reset is available from `/forgot-password`. Production delivery uses
+Resend and requires both `RESEND_API_KEY` and
+`PASSWORD_RESET_EMAIL_FROM`. The sender must be on a verified domain.
+`NEXT_PUBLIC_APP_URL` is the only origin used to construct production reset
+links.
+
 ## Quality gates
 
 ```bash
@@ -100,7 +119,10 @@ npm run build
 5. Tap **Start live sharing**, allow precise location, and keep the page open.
 6. Return to the dashboard and confirm the map and freshness update.
 7. Open Billing, choose a paid plan, and complete the clearly labeled simulated transaction.
-8. Sign in with `SUPER_ADMIN_EMAIL` and `SUPER_ADMIN_PASSWORD` to test plan editing, manual subscriptions, offline payments, coupons, add-ons, usage adjustments, and metrics.
+8. Sign in with `SUPER_ADMIN_EMAIL` and the one-time password represented by
+   `SUPER_ADMIN_PASSWORD_HASH` to provision the platform admin, then enroll 2FA
+   from **Login security**. The environment credential is not an alternate
+   password after the database account exists.
 
 See [docs/TESTING.md](docs/TESTING.md) for the full checklist and [docs/billing/README.md](docs/billing/README.md) for payment-provider setup.
 

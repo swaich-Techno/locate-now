@@ -8,6 +8,7 @@ import {
   jsonSuccess,
 } from "@/lib/http";
 import { AuditLog } from "@/models";
+import { clearTwoFactorChallengeCookie } from "@/lib/two-factor";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,6 +18,7 @@ export async function POST(request: Request) {
     assertSameOrigin(request);
     const session = await getSession(request);
     await clearSessionCookie();
+    await clearTwoFactorChallengeCookie();
 
     if (session) {
       await dbConnect();

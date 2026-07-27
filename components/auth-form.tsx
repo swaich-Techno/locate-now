@@ -16,6 +16,7 @@ type AuthMode = "login" | "signup";
 type ApiErrorPayload = {
   data?: {
     redirectTo?: string;
+    requiresTwoFactor?: boolean;
   };
   error?: {
     message?: string;
@@ -27,6 +28,7 @@ type AuthFormProps = {
   mode: AuthMode;
   initialError?: string;
   nextPath?: string;
+  initialTwoFactor?: boolean;
   socialProviders?: {
     google: boolean;
     linkedin: boolean;
@@ -56,6 +58,7 @@ export function AuthForm({
   mode,
   initialError = "",
   nextPath = "/dashboard",
+  initialTwoFactor = false,
   socialProviders,
 }: AuthFormProps) {
   const isSignup = mode === "signup";
@@ -63,6 +66,8 @@ export function AuthForm({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState(initialError);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [twoFactorStage, setTwoFactorStage] =
+    useState(!isSignup && initialTwoFactor);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -122,6 +127,11 @@ export function AuthForm({
         );
       }
 
+      if (!isSignup && result?.data?.requiresTwoFactor) {
+        setTwoFactorStage(true);
+        setIsSubmitting(false);
+        return;
+      }
       window.location.href =
         result?.data?.redirectTo ?? "/dashboard";
     } catch (requestError) {
@@ -132,6 +142,128 @@ export function AuthForm({
       );
       setIsSubmitting(false);
     }
+  }
+
+  async function handleTwoFactorSubmit(
+    event: FormEvent<HTMLFormElement>,
+  ) {
+    event.preventDefault();
+    if (isSubmitting) return;
+    const form = event.currentTarget;
+    if (!form.reportValidity()) return;
+    const code = String(
+      new FormData(form).get("twoFactorCode") ?? "",
+    ).trim();
+
+    setError("");
+    setIsSubmitting(true);
+    try {
+      const response = await fetch("/api/auth/2fa/verify", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
+      const result = (await response
+        .json()
+        .catch(() => null)) as ApiErrorPayload | null;
+      if (!response.ok) {
+        throw new Error(
+          getErrorMessage(
+            result,
+            "That authenticator or recovery code is not valid.",
+          ),
+        );
+      }
+      window.location.href =
+        result?.data?.redirectTo ?? nextPath;
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : "We could not verify that code. Please try again.",
+      );
+      setIsSubmitting(false);
+    }
+  }
+
+  if (twoFactorStage) {
+    return (
+      <form
+        className="auth-form auth-two-factor-form"
+        onSubmit={handleTwoFactorSubmit}
+      >
+        <div className="auth-two-factor-heading">
+          <span className="auth-two-factor-icon" aria-hidden="true">
+            <LockKeyhole size={20} />
+          </span>
+          <div>
+            <strong>Two-factor check</strong>
+            <p>
+              Enter the six-digit code from your authenticator app, or use
+              one of your saved recovery codes.
+            </p>
+          </div>
+        </div>
+
+        <label className="auth-field">
+          <span>Authenticator or recovery code</span>
+          <input
+            autoCapitalize="characters"
+            autoComplete="one-time-code"
+            autoFocus
+            inputMode="text"
+            maxLength={64}
+            minLength={6}
+            name="twoFactorCode"
+            placeholder="123 456"
+            required
+            spellCheck={false}
+            type="text"
+          />
+          <small>Recovery codes may include letters and hyphens.</small>
+        </label>
+
+        {error && (
+          <div className="auth-error" role="alert">
+            <LockKeyhole aria-hidden="true" size={17} />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <button
+          className="ln-button ln-button-primary auth-submit"
+          disabled={isSubmitting}
+          type="submit"
+        >
+          {isSubmitting ? (
+            <>
+              <LoaderCircle
+                aria-hidden="true"
+                className="auth-spinner"
+                size={18}
+              />
+              Verifying…
+            </>
+          ) : (
+            <>
+              Verify and continue
+              <ArrowRight aria-hidden="true" size={18} />
+            </>
+          )}
+        </button>
+        <button
+          className="auth-two-factor-back"
+          disabled={isSubmitting}
+          onClick={() => {
+            setError("");
+            setTwoFactorStage(false);
+          }}
+          type="button"
+        >
+          Use a different account
+        </button>
+      </form>
+    );
   }
 
   return (
@@ -283,7 +415,9 @@ export function AuthForm({
             </span>
             <span>Keep me signed in</span>
           </label>
-          <span className="auth-helper">Secure session</span>
+          <Link className="auth-forgot-link" href="/forgot-password">
+            Forgot password?
+          </Link>
         </div>
       )}
 

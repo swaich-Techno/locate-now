@@ -1,0 +1,935 @@
+.security-page {
+  width: min(900px, 100%);
+  display: grid;
+  gap: 18px;
+  margin-inline: auto;
+  animation: security-enter var(--motion-base) var(--motion-enter) both;
+}
+
+.security-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 2px 2px 8px;
+}
+
+.security-heading > div {
+  min-width: 0;
+}
+
+.security-heading h1 {
+  margin-bottom: 8px;
+  color: var(--ink-strong);
+  font-size: clamp(1.65rem, 3vw, 2.15rem);
+  line-height: 1.14;
+  letter-spacing: -0.045em;
+}
+
+.security-heading p:last-child {
+  max-width: 660px;
+  margin-bottom: 0;
+  color: var(--muted);
+  font-size: 0.94rem;
+}
+
+.security-heading-icon {
+  width: 52px;
+  height: 52px;
+  display: grid;
+  flex: 0 0 52px;
+  place-items: center;
+  color: var(--primary);
+  background: var(--primary-pale);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow-sm);
+}
+
+.security-privacy-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 18px;
+  color: var(--primary-strong);
+  background: var(--primary-pale);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.security-privacy-note > svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
+.security-privacy-note strong {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--ink-strong);
+  font-size: 0.82rem;
+}
+
+.security-privacy-note p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.55;
+}
+
+.security-admin-shell {
+  min-height: 100vh;
+  background: var(--canvas);
+}
+
+.security-admin-header {
+  min-height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 12px max(24px, calc((100vw - 1180px) / 2));
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+}
+
+.security-back-link {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 13px;
+  color: var(--primary-strong);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 0.76rem;
+  font-weight: 750;
+  text-decoration: none;
+  transition:
+    color var(--motion-fast) var(--motion-standard),
+    background var(--motion-fast) var(--motion-standard),
+    border-color var(--motion-fast) var(--motion-standard);
+}
+
+.security-back-link:hover {
+  background: var(--primary-pale);
+  border-color: var(--line-strong);
+}
+
+.security-admin-main {
+  padding: 38px 24px 56px;
+}
+
+.two-factor-card {
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow-md);
+}
+
+.two-factor-loading {
+  min-height: 148px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 28px;
+  color: var(--primary);
+}
+
+.two-factor-loading > div {
+  display: grid;
+  gap: 2px;
+}
+
+.two-factor-loading strong {
+  color: var(--ink-strong);
+  font-size: 0.9rem;
+}
+
+.two-factor-loading span {
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.two-factor-unavailable {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 24px;
+  color: var(--danger);
+}
+
+.two-factor-unavailable > svg {
+  align-self: start;
+  margin-top: 2px;
+}
+
+.two-factor-unavailable h2 {
+  margin-bottom: 3px;
+  color: var(--ink-strong);
+  font-size: 1rem;
+  letter-spacing: -0.02em;
+}
+
+.two-factor-unavailable p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.two-factor-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 24px;
+}
+
+.two-factor-status-icon {
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border: 1px solid;
+  border-radius: 14px;
+}
+
+.two-factor-status-icon.is-enabled {
+  color: var(--success);
+  background: var(--success-soft);
+  border-color: #bbf7d0;
+}
+
+.two-factor-status-icon.is-disabled {
+  color: var(--muted);
+  background: var(--canvas);
+  border-color: var(--line);
+}
+
+.two-factor-summary > div:nth-child(2) {
+  min-width: 0;
+}
+
+.two-factor-summary h2 {
+  margin: 7px 0 4px;
+  color: var(--ink-strong);
+  font-size: 1.06rem;
+  line-height: 1.35;
+  letter-spacing: -0.025em;
+}
+
+.two-factor-summary p {
+  max-width: 600px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.two-factor-badge {
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 9px;
+  border: 1px solid;
+  border-radius: 999px;
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.025em;
+}
+
+.two-factor-badge i {
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
+}
+
+.two-factor-badge.is-enabled {
+  color: var(--success);
+  background: var(--success-soft);
+  border-color: #bbf7d0;
+}
+
+.two-factor-badge.is-disabled {
+  color: var(--muted);
+  background: var(--canvas);
+  border-color: var(--line);
+}
+
+.two-factor-summary-action {
+  align-self: center;
+}
+
+.two-factor-primary,
+.two-factor-secondary,
+.two-factor-danger,
+.two-factor-cancel,
+.two-factor-text-action,
+.two-factor-secret button,
+.two-factor-success button,
+.two-factor-error button,
+.two-factor-password button {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 10px;
+  font-size: 0.76rem;
+  font-weight: 760;
+  transition:
+    color var(--motion-fast) var(--motion-standard),
+    background var(--motion-fast) var(--motion-standard),
+    border-color var(--motion-fast) var(--motion-standard),
+    box-shadow var(--motion-fast) var(--motion-standard),
+    transform var(--motion-fast) var(--motion-standard);
+}
+
+.two-factor-primary,
+.two-factor-secondary,
+.two-factor-danger {
+  padding: 0 16px;
+}
+
+.two-factor-primary {
+  color: #fff;
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  box-shadow: 0 6px 16px rgba(3, 105, 161, 0.14);
+}
+
+.two-factor-primary:hover:not(:disabled) {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+  box-shadow: 0 8px 20px rgba(3, 105, 161, 0.18);
+  transform: translateY(-1px);
+}
+
+.two-factor-secondary {
+  color: var(--primary-strong);
+  background: #fff;
+  border: 1px solid var(--line-strong);
+}
+
+.two-factor-secondary:hover:not(:disabled) {
+  background: var(--primary-pale);
+  border-color: var(--primary);
+}
+
+.two-factor-danger {
+  color: var(--danger);
+  background: #fff;
+  border: 1px solid #fecaca;
+}
+
+.two-factor-danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+}
+
+.two-factor-notice,
+.two-factor-success,
+.two-factor-error {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  margin: 0 24px 20px;
+  padding: 12px 14px;
+  border: 1px solid;
+  border-radius: 11px;
+  font-size: 0.76rem;
+}
+
+.two-factor-notice {
+  grid-template-columns: auto minmax(0, 1fr);
+  color: var(--warning);
+  background: var(--warning-soft);
+  border-color: #fde68a;
+}
+
+.two-factor-notice > div {
+  display: grid;
+  gap: 2px;
+}
+
+.two-factor-notice strong {
+  color: #78350f;
+}
+
+.two-factor-notice span {
+  color: #92400e;
+}
+
+.two-factor-success {
+  color: var(--success);
+  background: var(--success-soft);
+  border-color: #bbf7d0;
+}
+
+.two-factor-error {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: #fecaca;
+}
+
+.two-factor-success button,
+.two-factor-error button {
+  width: 44px;
+  padding: 0;
+  color: currentColor;
+  background: transparent;
+  border: 0;
+}
+
+.two-factor-success button:hover,
+.two-factor-error button:hover {
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.two-factor-panel {
+  display: grid;
+  gap: 22px;
+  margin: 0 24px 24px;
+  padding: 22px;
+  background: #fbfefd;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  outline: none;
+  animation: security-panel-enter var(--motion-base) var(--motion-enter) both;
+}
+
+.two-factor-panel:focus-visible {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.12);
+}
+
+.two-factor-step-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.two-factor-step-heading > span {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  flex: 0 0 34px;
+  place-items: center;
+  color: var(--primary-strong);
+  background: var(--primary-soft);
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  font-size: 0.76rem;
+  font-weight: 850;
+}
+
+.two-factor-step-heading h3 {
+  margin-bottom: 4px;
+  color: var(--ink-strong);
+  font-size: 1rem;
+  letter-spacing: -0.025em;
+}
+
+.two-factor-step-heading p {
+  max-width: 650px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.two-factor-setup-grid {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.62fr) minmax(280px, 1.38fr);
+  gap: 22px;
+  align-items: stretch;
+}
+
+.two-factor-qr {
+  min-width: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 10px;
+  padding: 18px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.two-factor-qr svg {
+  width: min(192px, 100%);
+  height: auto;
+}
+
+.two-factor-qr small {
+  color: var(--muted);
+  font-size: 0.66rem;
+  font-weight: 700;
+}
+
+.two-factor-manual {
+  min-width: 0;
+  display: grid;
+  align-content: center;
+  gap: 14px;
+  padding: 4px 0;
+}
+
+.two-factor-manual > div:first-child {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--primary);
+}
+
+.two-factor-manual > div:first-child > span {
+  display: grid;
+  gap: 2px;
+}
+
+.two-factor-manual strong {
+  color: var(--ink-strong);
+  font-size: 0.8rem;
+}
+
+.two-factor-manual small {
+  color: var(--muted);
+  font-size: 0.7rem;
+}
+
+.two-factor-text-action,
+.two-factor-cancel {
+  width: max-content;
+  min-width: 44px;
+  padding: 0 4px;
+  color: var(--primary);
+  background: transparent;
+  border: 0;
+}
+
+.two-factor-text-action:hover,
+.two-factor-cancel:hover {
+  color: var(--primary-strong);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.two-factor-secret {
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.two-factor-secret code {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+  padding: 11px 12px;
+  color: var(--ink-strong);
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+.two-factor-secret button {
+  flex: 0 0 auto;
+  padding: 0 12px;
+  color: var(--primary-strong);
+  background: #fff;
+  border: 1px solid var(--line-strong);
+}
+
+.two-factor-secret button:hover {
+  background: var(--primary-pale);
+  border-color: var(--primary);
+}
+
+.two-factor-code-form,
+.two-factor-disable-form {
+  display: grid;
+  gap: 14px;
+}
+
+.two-factor-code-form {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+}
+
+.two-factor-code-form label,
+.two-factor-disable-form label {
+  min-width: 0;
+  display: grid;
+  gap: 7px;
+  color: var(--ink-strong);
+  font-size: 0.72rem;
+  font-weight: 750;
+}
+
+.two-factor-code-form input,
+.two-factor-disable-form input {
+  width: 100%;
+  min-height: 46px;
+  padding: 0 13px;
+  color: var(--ink-strong);
+  background: #fff;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  outline: none;
+  font-size: 0.84rem;
+  font-weight: 650;
+  transition:
+    border-color var(--motion-fast) var(--motion-standard),
+    box-shadow var(--motion-fast) var(--motion-standard);
+}
+
+.two-factor-code-form input::placeholder,
+.two-factor-disable-form input::placeholder {
+  color: var(--faint);
+  font-weight: 550;
+}
+
+.two-factor-code-form input:focus,
+.two-factor-disable-form input:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.12);
+}
+
+.two-factor-cancel {
+  justify-self: start;
+}
+
+.two-factor-recovery {
+  background: var(--success-soft);
+  border-color: #bbf7d0;
+}
+
+.two-factor-recovery-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: recovery-code;
+}
+
+.two-factor-recovery-grid li {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 12px;
+  background: #fff;
+  border: 1px solid #bbf7d0;
+  border-radius: 9px;
+  counter-increment: recovery-code;
+}
+
+.two-factor-recovery-grid li::before {
+  content: counter(recovery-code, decimal-leading-zero);
+  color: var(--faint);
+  font-size: 0.61rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.two-factor-recovery-grid code {
+  overflow-wrap: anywhere;
+  color: var(--ink-strong);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.045em;
+}
+
+.two-factor-recovery-actions,
+.two-factor-disable-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 9px;
+}
+
+.two-factor-recovery-actions .two-factor-primary {
+  margin-left: auto;
+}
+
+.two-factor-disable {
+  background: var(--danger-soft);
+  border-color: #fecaca;
+}
+
+.two-factor-disable .two-factor-step-heading > span {
+  color: var(--danger);
+  background: #fff;
+  border-color: #fecaca;
+}
+
+.two-factor-disable-form {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.two-factor-password {
+  position: relative;
+  display: block;
+}
+
+.two-factor-password input {
+  padding-right: 50px;
+}
+
+.two-factor-password button {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+}
+
+.two-factor-password button:hover {
+  color: var(--primary);
+  background: var(--primary-pale);
+}
+
+.two-factor-disable-actions {
+  grid-column: 1 / -1;
+  padding-top: 2px;
+}
+
+.two-factor-footnote {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 16px 24px;
+  color: var(--muted);
+  background: #fbfefd;
+  border-top: 1px solid var(--line);
+  font-size: 0.69rem;
+}
+
+.two-factor-footnote > svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--primary);
+}
+
+@keyframes security-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes security-panel-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 760px) {
+  .security-heading {
+    gap: 14px;
+  }
+
+  .security-heading-icon {
+    width: 46px;
+    height: 46px;
+    flex-basis: 46px;
+    border-radius: 12px;
+  }
+
+  .security-admin-main {
+    padding: 28px 18px 42px;
+  }
+
+  .two-factor-summary {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .two-factor-summary-action {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+
+  .two-factor-summary-action > button {
+    width: 100%;
+  }
+
+  .two-factor-setup-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .two-factor-qr {
+    padding-block: 20px;
+  }
+
+  .two-factor-disable-form {
+    grid-template-columns: 1fr;
+  }
+
+  .two-factor-disable-actions {
+    grid-column: auto;
+  }
+}
+
+@media (max-width: 520px) {
+  .security-admin-header {
+    align-items: flex-start;
+    padding: 12px 16px;
+  }
+
+  .security-admin-header .app-brand small {
+    display: none;
+  }
+
+  .security-back-link {
+    padding-inline: 10px;
+    font-size: 0;
+  }
+
+  .security-back-link svg {
+    width: 19px;
+    height: 19px;
+  }
+
+  .security-admin-main {
+    padding: 24px 16px 36px;
+  }
+
+  .security-heading {
+    padding-inline: 0;
+  }
+
+  .security-heading-icon {
+    display: none;
+  }
+
+  .security-heading h1 {
+    font-size: 1.65rem;
+  }
+
+  .two-factor-card {
+    border-radius: 13px;
+  }
+
+  .two-factor-summary {
+    padding: 19px 17px;
+  }
+
+  .two-factor-status-icon {
+    width: 46px;
+    height: 46px;
+    border-radius: 12px;
+  }
+
+  .two-factor-summary h2 {
+    font-size: 0.96rem;
+  }
+
+  .two-factor-notice,
+  .two-factor-success,
+  .two-factor-error {
+    margin: 0 17px 17px;
+  }
+
+  .two-factor-panel {
+    gap: 18px;
+    margin: 0 17px 17px;
+    padding: 17px;
+  }
+
+  .two-factor-code-form {
+    grid-template-columns: 1fr;
+  }
+
+  .two-factor-code-form .two-factor-primary {
+    width: 100%;
+  }
+
+  .two-factor-secret {
+    display: grid;
+  }
+
+  .two-factor-secret button {
+    width: 100%;
+  }
+
+  .two-factor-recovery-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .two-factor-recovery-actions,
+  .two-factor-disable-actions {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+
+  .two-factor-recovery-actions .two-factor-primary {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .two-factor-footnote {
+    padding: 15px 17px;
+  }
+
+  .security-privacy-note {
+    padding: 15px 16px;
+  }
+
+  .two-factor-unavailable {
+    grid-template-columns: auto minmax(0, 1fr);
+    padding: 20px 17px;
+  }
+
+  .two-factor-unavailable .two-factor-secondary {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .security-page,
+  .two-factor-panel {
+    animation: none;
+  }
+
+  .security-back-link,
+  .two-factor-primary,
+  .two-factor-secondary,
+  .two-factor-danger,
+  .two-factor-cancel,
+  .two-factor-text-action,
+  .two-factor-secret button,
+  .two-factor-success button,
+  .two-factor-error button,
+  .two-factor-password button,
+  .two-factor-code-form input,
+  .two-factor-disable-form input {
+    transition: none;
+  }
+}

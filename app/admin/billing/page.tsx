@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { getSession, requireSession } from "@/lib/auth";
+import { getActiveSession } from "@/lib/auth";
 import { AdminBillingClient } from "./admin-client";
 import "./admin.css";
 
@@ -14,17 +14,13 @@ export const metadata: Metadata = {
 };
 
 export default async function AdminBillingPage() {
-  const session = await getSession();
+  const session = await getActiveSession(["SUPER_ADMIN"]);
   if (!session) redirect("/login?next=%2Fadmin%2Fbilling");
-  if (session.role !== "SUPER_ADMIN") redirect("/dashboard");
-
-  const admin = await requireSession(undefined, ["SUPER_ADMIN"]);
 
   return (
     <AdminBillingClient
-      admin={{ fullName: admin.fullName, email: admin.email }}
+      admin={{ fullName: session.fullName, email: session.email }}
       testMode={process.env.BILLING_TEST_MODE !== "false"}
     />
   );
 }
-

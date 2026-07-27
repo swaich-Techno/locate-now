@@ -2356,6 +2356,10 @@ export function AdminBillingClient({
             <Settings2 size={18} aria-hidden="true" />
             Account operations
           </a>
+          <a href="/account/security" onClick={closeMobileNav}>
+            <ShieldCheck size={18} aria-hidden="true" />
+            Login security
+          </a>
         </nav>
 
         <div className="ln-admin-sidebar-foot">

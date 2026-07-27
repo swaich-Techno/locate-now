@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { WorkspaceFrame } from "@/components/workspace-frame";
-import { getSession } from "@/lib/auth";
+import { getActiveSession } from "@/lib/auth";
 import { TeamClient } from "./team-client";
 import "../../workspace-pages.css";
 
@@ -14,7 +14,7 @@ export const metadata: Metadata = {
 export const dynamic = "force-dynamic";
 
 export default async function TeamPage() {
-  const session = await getSession();
+  const session = await getActiveSession();
   if (!session) redirect("/login");
   if (session.role === "SUPER_ADMIN") redirect("/admin/billing");
 

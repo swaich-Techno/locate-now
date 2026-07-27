@@ -143,6 +143,11 @@ export interface UserRecord {
   role: UserRole;
   status: UserStatus;
   sessionVersion: number;
+  twoFactorEnabled: boolean;
+  twoFactorSecretEncrypted?: string | null;
+  twoFactorRecoveryCodeHashes: string[];
+  twoFactorEnabledAt?: Date | null;
+  twoFactorLastUsedCounter?: number | null;
   locale: string;
   timeZone: string;
   mustChangePassword: boolean;
@@ -189,6 +194,23 @@ const userSchema = new Schema<UserRecord>(
       default: "ACTIVE",
     },
     sessionVersion: { type: Number, required: true, min: 1, default: 1 },
+    twoFactorEnabled: { type: Boolean, required: true, default: false },
+    twoFactorSecretEncrypted: {
+      type: String,
+      select: false,
+      default: null,
+    },
+    twoFactorRecoveryCodeHashes: {
+      type: [String],
+      select: false,
+      default: [],
+    },
+    twoFactorEnabledAt: { type: Date, default: null },
+    twoFactorLastUsedCounter: {
+      type: Number,
+      select: false,
+      default: null,
+    },
     locale: { type: String, required: true, trim: true, default: "en" },
     timeZone: {
       type: String,
