@@ -451,7 +451,7 @@ export function TrackingClient({ token }: { token: string }) {
           changeState(terminalStateForCode(result.error.code));
           return false;
         }
-        return disposition === "RETRY";
+        return action === "START_SHARING" && disposition === "RETRY";
       }
       setErrorKey(null);
       requestStatusRef.current = result.data.status;
@@ -537,7 +537,7 @@ export function TrackingClient({ token }: { token: string }) {
     requestStatusRef.current = "RECIPIENT_STOPPED";
     stopWatcher();
     await clearQueue();
-    await sendRecipientAction("STOP_SHARING");
+    const stopSynced = await sendRecipientAction("STOP_SHARING");
     if (
       ["closed", "expired", "replaced"].includes(stateRef.current)
     ) {
@@ -545,7 +545,7 @@ export function TrackingClient({ token }: { token: string }) {
     }
 
     if (outcome === "DELIVERED") {
-      setErrorKey(null);
+      setErrorKey(stopSynced ? null : "actionSyncError");
       changeState("sharedOnce");
       return;
     }
@@ -631,7 +631,8 @@ export function TrackingClient({ token }: { token: string }) {
     stopWatcher();
     await clearQueue();
     changeState("paused");
-    await sendRecipientAction("STOP_SHARING");
+    const stopSynced = await sendRecipientAction("STOP_SHARING");
+    if (stopSynced) setErrorKey(null);
   }
 
   const presentation = {
@@ -677,13 +678,13 @@ export function TrackingClient({ token }: { token: string }) {
     },
     sharedOnce: {
       title: c.sharedOnceTitle,
-      body: c.sharedOnceBody,
+      body: error ? `${c.sharedOnceBody} ${error}` : c.sharedOnceBody,
       kicker: c.sharedOnceKicker,
       icon: Check,
     },
     paused: {
       title: c.pausedTitle,
-      body: c.pausedBody,
+      body: error ? `${c.pausedBody} ${error}` : c.pausedBody,
       kicker: c.pausedKicker,
       icon: MapPin,
     },
