@@ -71,25 +71,74 @@ export async function readJson<T>(
 }
 
 export function assertSameOrigin(request: Request): void {
-  const origin = request.headers.get("origin");
-  if (!origin) return;
+  if (["GET", "HEAD", "OPTIONS"].includes(request.method.toUpperCase())) return;
 
-  const forwardedHost =
-    request.headers.get("x-forwarded-host") ?? request.headers.get("host");
-  const allowedAppOrigin = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  const suppliedOrigin = request.headers.get("origin")?.trim();
+  const referer = request.headers.get("referer")?.trim();
+  let candidateOrigin: string | undefined;
 
   try {
-    const requestOrigin = new URL(origin);
-    const matchesHost =
-      Boolean(forwardedHost) && requestOrigin.host === forwardedHost;
-    const matchesConfiguredOrigin =
-      Boolean(allowedAppOrigin) &&
-      requestOrigin.origin === new URL(allowedAppOrigin as string).origin;
-
-    if (matchesHost || matchesConfiguredOrigin) return;
+    candidateOrigin = suppliedOrigin
+      ? new URL(suppliedOrigin).origin
+      : referer
+        ? new URL(referer).origin
+        : undefined;
   } catch {
-    // Invalid origins are rejected below.
+    // Invalid origins and referrers are rejected below.
   }
+
+  if (!candidateOrigin) {
+    throw new HttpError(
+      403,
+      "MISSING_REQUEST_ORIGIN",
+      "A same-origin browser request is required.",
+    );
+  }
+
+  const allowedOrigins = new Set<string>();
+  const configuredOrigin = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (configuredOrigin) {
+    try {
+      allowedOrigins.add(new URL(configuredOrigin).origin);
+    } catch {
+      // A malformed deployment setting must never weaken request validation.
+    }
+  }
+
+  try {
+    allowedOrigins.add(new URL(request.url).origin);
+  } catch {
+    // Request URLs are normally absolute in Next.js route handlers.
+  }
+
+  const forwardedHost = (
+    request.headers.get("x-forwarded-host") ??
+    request.headers.get("host")
+  )
+    ?.split(",")[0]
+    ?.trim();
+  const forwardedProtocol = (
+    request.headers.get("x-forwarded-proto") ??
+    (() => {
+      try {
+        return new URL(request.url).protocol.replace(":", "");
+      } catch {
+        return undefined;
+      }
+    })()
+  )
+    ?.split(",")[0]
+    ?.trim()
+    .toLowerCase();
+
+  if (
+    forwardedHost &&
+    (forwardedProtocol === "https" || forwardedProtocol === "http")
+  ) {
+    allowedOrigins.add(`${forwardedProtocol}://${forwardedHost}`);
+  }
+
+  if (allowedOrigins.has(candidateOrigin)) return;
 
   throw new HttpError(
     403,
