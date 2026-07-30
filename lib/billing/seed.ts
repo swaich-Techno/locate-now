@@ -31,7 +31,7 @@ export const DEFAULT_PLANS = [
     limits: {
       monthlyRequests: 10,
       companyAdmins: 1,
-      dispatchUsers: 1,
+      dispatchUsers: 0,
       branches: 1,
       retentionDays: 7,
     },

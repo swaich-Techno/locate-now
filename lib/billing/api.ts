@@ -43,7 +43,6 @@ import {
   runBillingMaintenance,
   scheduleDowngrade,
   setOverageApproval,
-  startTrialSubscription,
   updatePlanConfiguration,
   validateCouponForCompany,
 } from "./service";
@@ -400,12 +399,12 @@ export async function handleBillingPost(
   assertSameOrigin(request);
 
   if (path === "trial/start") {
-    const auth = await requireCompanySession(request, ["COMPANY_ADMIN"]);
-    const subscription = await startTrialSubscription(
-      auth.companyId,
-      auth.id,
+    await requireCompanySession(request, ["COMPANY_ADMIN"]);
+    throw new BillingError(
+      409,
+      "TRIAL_ELIGIBILITY_REQUIRED",
+      "Use the verified trial activation flow so business and trusted-device eligibility can be checked.",
     );
-    return jsonSuccess(subscription, 201);
   }
   if (path === "coupons/validate") {
     const auth = await requireCompanySession(request, ["COMPANY_ADMIN"]);

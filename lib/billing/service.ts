@@ -6,6 +6,8 @@ import {
   isLaunchMarket,
 } from "@/lib/countries";
 import { dbConnect } from "@/lib/db";
+import { canUseFeature } from "@/lib/entitlement-service";
+import { normalizeFeatureKey } from "@/lib/entitlements";
 import {
   AddOnPack,
   BillingEvent,
@@ -25,6 +27,7 @@ import {
   SubscriptionUsage,
 } from "@/models/billing";
 import { Branch, Company, Notification, User } from "@/models/core";
+import { BusinessVerification } from "@/models/business-verification";
 import {
   addDays,
   billingPeriodEnd,
@@ -118,6 +121,24 @@ async function companyContext(companyId: string) {
       409,
       "TEST_COMPANY_BILLING_UNAVAILABLE",
       "Billing operations are unavailable for the isolated tracking test workspace.",
+    );
+  }
+  if (company.status !== "ACTIVE") {
+    throw new BillingError(
+      403,
+      "COMPANY_SUSPENDED",
+      "This company cannot use billing while its account is suspended.",
+    );
+  }
+  const verified = await BusinessVerification.exists({
+    companyId: company._id,
+    verificationStatus: "VERIFIED",
+  });
+  if (!verified) {
+    throw new BillingError(
+      403,
+      "VERIFICATION_REQUIRED",
+      "Business verification must be approved before activating billing or a free trial.",
     );
   }
 
@@ -326,8 +347,14 @@ export async function synchronizeSubscriptionState(
 
 async function subscriptionWithPlan(companyId: string) {
   await ensureBillingCatalog();
-  let subscription = await Subscription.findOne({ companyId });
-  if (!subscription) subscription = await startTrialSubscription(companyId);
+  const subscription = await Subscription.findOne({ companyId });
+  if (!subscription) {
+    throw new BillingError(
+      409,
+      "SUBSCRIPTION_NOT_ACTIVATED",
+      "Activate an eligible free trial or choose a paid base plan before using subscription features.",
+    );
+  }
   await synchronizeSubscriptionState(subscription);
   const plan = await Plan.findById(subscription.planId);
   if (!plan) {
@@ -515,6 +542,15 @@ export async function hasFeature(
   companyId: string,
   feature: string,
 ): Promise<boolean> {
+  const canonicalFeature = normalizeFeatureKey(feature);
+  if (canonicalFeature) {
+    return (
+      await canUseFeature({
+        companyId,
+        featureKey: canonicalFeature,
+      })
+    ).allowed;
+  }
   const { subscription, plan } = await subscriptionWithPlan(companyId);
   return featureEntitled({
     lifecycle: subscription,
