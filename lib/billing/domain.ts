@@ -42,6 +42,21 @@ export interface SubscriptionLifecycle {
   cancelAtPeriodEnd?: boolean;
 }
 
+export type AddOnEligibilityCode =
+  | "ADD_ON_PLAN_INELIGIBLE"
+  | "SUBSCRIPTION_INACTIVE";
+
+export interface AddOnEligibilityDecision {
+  allowed: boolean;
+  code?: AddOnEligibilityCode;
+  message: string;
+}
+
+const ADD_ON_BLOCKED_PLAN_CODES = new Set(["FREE_TRIAL", "STARTER"]);
+
+export const ADD_ON_ELIGIBLE_PLAN_MESSAGE =
+  "Add-ons are available on Business, Professional, and eligible Enterprise plans.";
+
 export interface CouponInput {
   type: CouponType;
   discountValue: number;
@@ -99,6 +114,37 @@ export function subscriptionHasAccess(
     return new Date(lifecycle.currentPeriodEnd).getTime() > now.getTime();
   }
   return false;
+}
+
+export function evaluateAddOnEligibility(input: {
+  lifecycle: SubscriptionLifecycle;
+  planCode: string;
+  billingPeriod: BillingPeriod;
+  now?: Date;
+}): AddOnEligibilityDecision {
+  const planCode = input.planCode.trim().toUpperCase();
+  if (
+    input.billingPeriod === "TRIAL" ||
+    ADD_ON_BLOCKED_PLAN_CODES.has(planCode)
+  ) {
+    return {
+      allowed: false,
+      code: "ADD_ON_PLAN_INELIGIBLE",
+      message: ADD_ON_ELIGIBLE_PLAN_MESSAGE,
+    };
+  }
+  if (!subscriptionHasAccess(input.lifecycle, input.now)) {
+    return {
+      allowed: false,
+      code: "SUBSCRIPTION_INACTIVE",
+      message:
+        "Activate an eligible base subscription before purchasing or using add-ons.",
+    };
+  }
+  return {
+    allowed: true,
+    message: "Add-ons are available for this subscription.",
+  };
 }
 
 export function lifecycleStatus(

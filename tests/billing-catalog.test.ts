@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_ADD_ON_ELIGIBLE_PLAN_CODES,
   DEFAULT_ADD_ON_PACKS,
   DEFAULT_PLANS,
   LAUNCH_PRICE_MATRIX,
@@ -57,6 +58,15 @@ describe("Locate Now launch billing catalog", () => {
         ).map((pack) => pack.requests),
       ).toEqual(requestSizes);
     }
+  });
+
+  it("excludes Free Trial and Starter from default add-on eligibility", () => {
+    expect(DEFAULT_ADD_ON_ELIGIBLE_PLAN_CODES).toEqual([
+      "BUSINESS",
+      "PROFESSIONAL",
+    ]);
+    expect(DEFAULT_ADD_ON_ELIGIBLE_PLAN_CODES).not.toContain("FREE_TRIAL");
+    expect(DEFAULT_ADD_ON_ELIGIBLE_PLAN_CODES).not.toContain("STARTER");
   });
 
   it("keeps CAD overage metadata available for every paid tier", () => {

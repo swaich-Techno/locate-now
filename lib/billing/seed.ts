@@ -358,6 +358,11 @@ export const DEFAULT_ADD_ON_PACKS = [
   },
 ] as const;
 
+export const DEFAULT_ADD_ON_ELIGIBLE_PLAN_CODES = [
+  "BUSINESS",
+  "PROFESSIONAL",
+] as const;
+
 export async function seedBillingDefaults(
   options: { includeSamples?: boolean } = {},
 ) {
@@ -440,12 +445,13 @@ export async function seedBillingDefaults(
     }
   }
 
-  const starter = byCode.get("STARTER");
-  const business = byCode.get("BUSINESS");
-  const professional = byCode.get("PROFESSIONAL");
-  const eligiblePlanIds = [starter, business, professional]
+  const couponEligiblePlanIds = ["STARTER", "BUSINESS", "PROFESSIONAL"]
     .filter(Boolean)
-    .map((plan) => plan!._id);
+    .map((code) => byCode.get(code)?._id)
+    .filter(Boolean);
+  const addOnEligiblePlanIds = DEFAULT_ADD_ON_ELIGIBLE_PLAN_CODES
+    .map((code) => byCode.get(code)?._id)
+    .filter(Boolean);
   const now = new Date();
 
   await Coupon.updateOne(
@@ -455,7 +461,7 @@ export async function seedBillingDefaults(
         code: "WELCOME20",
         description: "Twenty percent off the first paid billing cycle.",
         type: "PERCENTAGE",
-        eligiblePlanIds,
+        eligiblePlanIds: couponEligiblePlanIds,
         eligibleBillingPeriods: ["MONTHLY", "ANNUAL"],
         discountValue: 20,
         maximumRedemptions: 500,
@@ -491,14 +497,20 @@ export async function seedBillingDefaults(
     if (matchingPacks.length === 0) {
       await AddOnPack.create({
         ...pack,
-        eligiblePlanIds,
+        eligiblePlanIds: addOnEligiblePlanIds,
         active: true,
       });
       continue;
     }
     await AddOnPack.updateOne(
       { _id: matchingPacks[0]!._id },
-      { $set: { ...pack, eligiblePlanIds, active: true } },
+      {
+        $set: {
+          ...pack,
+          eligiblePlanIds: addOnEligiblePlanIds,
+          active: true,
+        },
+      },
     );
     if (matchingPacks.length > 1) {
       await AddOnPack.updateMany(

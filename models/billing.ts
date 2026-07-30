@@ -494,6 +494,14 @@ const purchasedAddOnSchema = new Schema(
   timestamps,
 );
 purchasedAddOnSchema.index({ companyId: 1, status: 1, expiresAt: 1 });
+purchasedAddOnSchema.index(
+  { paymentId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { paymentId: { $type: "objectId" } },
+    name: "unique_purchased_add_on_payment",
+  },
+);
 
 const billingEventSchema = new Schema(
   {

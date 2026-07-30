@@ -150,6 +150,7 @@ type Summary = {
     expiresAt: string;
     status: string;
     isTest: boolean;
+    usable?: boolean;
   }>;
   changes: Array<{
     _id: string;
@@ -159,6 +160,11 @@ type Summary = {
     createdAt: string;
   }>;
   addOnPurchasesAvailable?: boolean;
+  addOnEntitlement?: {
+    allowed: boolean;
+    code?: string;
+    message: string;
+  };
   testMode: boolean;
   taxNotice: string;
 };
@@ -280,12 +286,10 @@ export function BillingClient() {
     ? summary.company.countryName ?? countryName(summary.company.country, summary.company.billingRegion)
     : "";
   const addOnPurchasesAvailable =
-    summary?.addOnPurchasesAvailable ??
-    Boolean(
-      paidPlansAvailable &&
-        summary &&
-        summary.plan.code !== "FREE_TRIAL",
-    );
+    summary?.addOnEntitlement?.allowed === true;
+  const addOnLockMessage =
+    summary?.addOnEntitlement?.message ??
+    "Add-ons are available on Business, Professional, and eligible Enterprise plans.";
 
   async function post<T>(path: string, body: unknown = {}) {
     const response = await fetch(`/api/billing/${path}`, {
@@ -393,9 +397,7 @@ export function BillingClient() {
       return;
     }
     if (!addOnPurchasesAvailable) {
-      setMessage(
-        "Choose and activate a paid plan before purchasing add-on request credits.",
-      );
+      setMessage(addOnLockMessage);
       return;
     }
     setBusy(`addon-${pack._id}`);
@@ -737,13 +739,13 @@ export function BillingClient() {
 
       {tab === "addons" && (
         <section className="addons-section">
-          <div className="plans-toolbar"><div><h2>Add request capacity without changing plans</h2><p>Purchased credits are used after your regular monthly allowance and expire automatically.</p></div></div>
+          <div className="plans-toolbar"><div><h2>Add request capacity to an eligible base plan</h2><p>Purchased credits are used after your regular monthly allowance and expire automatically.</p></div></div>
           {paidPlansAvailable && !addOnPurchasesAvailable && (
             <div className="billing-notice addon-preview-notice" role="status">
               <PackagePlus size={19} />
               <div>
-                <strong>Preview add-on packs</strong>
-                <p>These localized packs become purchasable after you activate a paid plan.</p>
+                <strong>Add-ons are locked for this plan</strong>
+                <p>{addOnLockMessage}</p>
               </div>
             </div>
           )}
@@ -761,7 +763,7 @@ export function BillingClient() {
                     {addOnPurchasesAvailable
                       ? "Buy pack"
                       : paidPlansAvailable
-                        ? "Available after upgrading"
+                        ? "Available on Business or higher"
                         : "Not available in your market"}
                   </button>
                 </article>
@@ -775,7 +777,18 @@ export function BillingClient() {
               <div className="section-card-heading"><div><small>PURCHASED CREDITS</small><h2>Active request packs</h2></div></div>
               {summary.purchasedAddOns.map((pack) => (
                 <div className="purchased-row" key={pack._id}>
-                  <div><strong>{pack.requestsPurchased - pack.requestsUsed} remaining</strong><span>of {pack.requestsPurchased.toLocaleString()} requests</span></div>
+                  <div>
+                    <strong>
+                      {pack.usable === false
+                        ? "Unavailable on this plan"
+                        : `${pack.requestsPurchased - pack.requestsUsed} remaining`}
+                    </strong>
+                    <span>
+                      {pack.usable === false
+                        ? addOnLockMessage
+                        : `of ${pack.requestsPurchased.toLocaleString()} requests`}
+                    </span>
+                  </div>
                   <div><strong>{human(pack.status)}</strong><span>Expires {date(pack.expiresAt)}{pack.isTest ? " · Test" : ""}</span></div>
                 </div>
               ))}

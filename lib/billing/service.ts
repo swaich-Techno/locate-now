@@ -33,6 +33,7 @@ import {
   countryToBillingRegion,
   defaultCurrencyForRegion,
   downgradeCapacityBlockers,
+  evaluateAddOnEligibility,
   featureEntitled,
   getOverageRequestsFromUsage,
   getRemainingRequestsFromUsage,
@@ -359,6 +360,56 @@ function effectiveLimit(
     : Number(plan.limits?.[key] ?? 0);
 }
 
+function addOnEligibility(
+  subscription: AnyDocument,
+  plan: AnyDocument,
+  now = new Date(),
+) {
+  return evaluateAddOnEligibility({
+    lifecycle: {
+      status: subscription.status,
+      currentPeriodEnd: subscription.currentPeriodEnd,
+      trialEnd: subscription.trialEnd,
+      gracePeriodEnd: subscription.gracePeriodEnd,
+      cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,
+    },
+    planCode: String(plan.code ?? ""),
+    billingPeriod: subscription.billingPeriod as BillingPeriod,
+    now,
+  });
+}
+
+function requireAddOnEligibility(
+  subscription: AnyDocument,
+  plan: AnyDocument,
+  now = new Date(),
+) {
+  const decision = addOnEligibility(subscription, plan, now);
+  if (!decision.allowed) {
+    throw new BillingError(
+      409,
+      decision.code ?? "ADD_ON_NOT_ALLOWED",
+      decision.message,
+    );
+  }
+  return decision;
+}
+
+function requirePackEligibility(pack: AnyDocument, plan: AnyDocument): void {
+  if (
+    pack.eligiblePlanIds.length > 0 &&
+    !pack.eligiblePlanIds.some(
+      (planId: AnyDocument) => identifier(planId) === identifier(plan._id),
+    )
+  ) {
+    throw new BillingError(
+      409,
+      "ADD_ON_PLAN_INELIGIBLE",
+      "This request pack is not available for the current plan.",
+    );
+  }
+}
+
 async function activeAddOnRemaining(
   companyId: string,
   subscriptionId: string,
@@ -396,11 +447,17 @@ export async function getOrCreateCurrentUsage(
     subscriptionId: subscription._id,
     billingCycleStart: window.start,
   }).select("+consumptionKeys");
-  const addOns = await activeAddOnRemaining(
-    identifier(subscription.companyId),
-    identifier(subscription._id),
-    now,
-  );
+  const addOnBaseEligible = addOnEligibility(subscription, plan, now).allowed;
+  const addOns = addOnBaseEligible
+    ? await activeAddOnRemaining(
+        identifier(subscription.companyId),
+        identifier(subscription._id),
+        now,
+      )
+    : { items: [], remaining: 0 };
+  const addOnEntitlement = addOnBaseEligible
+    ? addOns.remaining + Number(usage?.addOnRequestsUsed ?? 0)
+    : 0;
   if (!usage) {
     usage = await SubscriptionUsage.findOneAndUpdate(
       {
@@ -419,15 +476,21 @@ export async function getOrCreateCurrentUsage(
             "monthlyRequests",
           ),
           requestsUsed: 0,
-          addOnRequests: addOns.remaining,
+          addOnRequests: addOnEntitlement,
         },
       },
       { upsert: true, new: true, setDefaultsOnInsert: true },
     ).select("+consumptionKeys");
   } else if (
-    usage.addOnRequests !== addOns.remaining + usage.addOnRequestsUsed
+    usage.addOnRequests !==
+      (addOnBaseEligible
+        ? addOns.remaining + usage.addOnRequestsUsed
+        : 0)
   ) {
-    usage.addOnRequests = addOns.remaining + usage.addOnRequestsUsed;
+    usage.addOnRequests =
+      addOnBaseEligible
+        ? addOns.remaining + usage.addOnRequestsUsed
+        : 0;
     await usage.save();
   }
   return usage;
@@ -1211,7 +1274,20 @@ export async function completePayment(
   }
 
   if (payment.purpose === "ADD_ON") {
-    const pack = await AddOnPack.findById(payment.targetAddOnPackId);
+    const plan = await Plan.findById(subscription.planId);
+    if (!plan) {
+      throw new BillingError(
+        409,
+        "PLAN_UNAVAILABLE",
+        "The assigned subscription plan is unavailable.",
+      );
+    }
+    requireAddOnEligibility(subscription, plan);
+    const pack = await AddOnPack.findOne({
+      _id: payment.targetAddOnPackId,
+      active: true,
+      currency: payment.currency,
+    });
     if (!pack) {
       throw new BillingError(
         409,
@@ -1219,6 +1295,7 @@ export async function completePayment(
         "Request pack is unavailable.",
       );
     }
+    requirePackEligibility(pack, plan);
     let purchased = await PurchasedAddOn.findOne({ paymentId: payment._id });
     if (!purchased) {
       purchased = await PurchasedAddOn.create({
@@ -1235,17 +1312,12 @@ export async function completePayment(
         paymentId: payment._id,
         isTest: payment.isTest,
       });
-      const plan = await Plan.findById(subscription.planId);
-      if (!plan) throw new Error("Subscription plan unavailable.");
-      const usage = await getOrCreateCurrentUsage(subscription, plan);
-      usage.addOnRequests += pack.requests;
-      await usage.save();
+      await getOrCreateCurrentUsage(subscription, plan);
     }
     payment.status = "COMPLETED";
     payment.providerPaymentId =
       providerReference ?? payment.providerPaymentId;
     await payment.save();
-    const plan = await Plan.findById(subscription.planId);
     const invoice = await createInvoiceForPayment(
       payment,
       subscription,
@@ -1880,11 +1952,46 @@ export async function createAddOnCheckout(input: {
   appUrl: string;
 }) {
   await dbConnect();
+  const { company, profile } = await companyContext(input.companyId);
+  if (!isLaunchMarket(company.countryCode)) {
+    throw new BillingError(
+      409,
+      "MARKET_NOT_LAUNCHED",
+      "Request packs are currently available only in India, Canada, and the United States.",
+    );
+  }
+  const { subscription, plan } =
+    await subscriptionWithPlan(input.companyId);
+  requireAddOnEligibility(subscription, plan);
+  const pack = await AddOnPack.findOne({
+    _id: input.packId,
+    active: true,
+    currency: subscription.currency,
+  });
+  if (!pack) {
+    throw new BillingError(
+      404,
+      "ADD_ON_NOT_FOUND",
+      "Eligible request pack not found.",
+    );
+  }
+  requirePackEligibility(pack, plan);
+
   const existing = await Payment.findOne({
     companyId: input.companyId,
     idempotencyKey: input.idempotencyKey,
   });
   if (existing) {
+    if (
+      existing.purpose !== "ADD_ON" ||
+      identifier(existing.targetAddOnPackId) !== identifier(pack._id)
+    ) {
+      throw new BillingError(
+        409,
+        "IDEMPOTENCY_KEY_CONFLICT",
+        "This idempotency key was already used for a different purchase.",
+      );
+    }
     const checkoutUrl = String(existing.metadata?.checkoutUrl ?? "");
     if (!checkoutUrl) {
       throw new BillingError(
@@ -1901,50 +2008,9 @@ export async function createAddOnCheckout(input: {
         isTest: existing.isTest,
       },
       payment: existing,
-      pack: await AddOnPack.findById(existing.targetAddOnPackId),
+      pack,
       duplicate: true,
     };
-  }
-  const { company, profile } = await companyContext(input.companyId);
-  if (!isLaunchMarket(company.countryCode)) {
-    throw new BillingError(
-      409,
-      "MARKET_NOT_LAUNCHED",
-      "Request packs are currently available only in India, Canada, and the United States.",
-    );
-  }
-  const { subscription, plan } =
-    await subscriptionWithPlan(input.companyId);
-  if (!subscriptionHasAccess(subscription)) {
-    throw new BillingError(
-      409,
-      "SUBSCRIPTION_INACTIVE",
-      "Activate a subscription before purchasing a request pack.",
-    );
-  }
-  const pack = await AddOnPack.findOne({
-    _id: input.packId,
-    active: true,
-    currency: subscription.currency,
-  });
-  if (!pack) {
-    throw new BillingError(
-      404,
-      "ADD_ON_NOT_FOUND",
-      "Eligible request pack not found.",
-    );
-  }
-  if (
-    pack.eligiblePlanIds.length > 0 &&
-    !pack.eligiblePlanIds.some(
-      (planId: AnyDocument) => identifier(planId) === identifier(plan._id),
-    )
-  ) {
-    throw new BillingError(
-      409,
-      "ADD_ON_PLAN_INELIGIBLE",
-      "This request pack is not available for the current plan.",
-    );
   }
   const provider = defaultProviderForRegion(
     profile.assignedRegion,
@@ -2347,11 +2413,25 @@ export async function getBillingSummary(companyId: string) {
   const launchMarket = getLaunchMarket(company.countryCode);
   const { subscription, plan } = await subscriptionWithPlan(companyId);
   const usage = await getOrCreateCurrentUsage(subscription, plan);
-  const addOnPurchasesAvailable =
-    Boolean(launchMarket) &&
-    plan.code !== "FREE_TRIAL" &&
-    subscriptionHasAccess(subscription) &&
-    subscription.currency === profile.assignedCurrency;
+  const baseAddOnEntitlement = addOnEligibility(subscription, plan);
+  const addOnEntitlement = !launchMarket
+    ? {
+        allowed: false,
+        code: "MARKET_NOT_LAUNCHED",
+        message:
+          "Add-ons are currently available only in India, Canada, and the United States.",
+      }
+    : subscription.currency !== profile.assignedCurrency
+      ? {
+          allowed: false,
+          code: "BILLING_CURRENCY_MISMATCH",
+          message:
+            "Resolve the billing-currency assignment before purchasing add-ons.",
+        }
+      : baseAddOnEntitlement;
+  const addOnPurchasesAvailable = addOnEntitlement.allowed;
+  const previewAllAddOnPacks =
+    baseAddOnEntitlement.code === "ADD_ON_PLAN_INELIGIBLE";
   const [
     plans,
     prices,
@@ -2382,7 +2462,7 @@ export async function getBillingSummary(companyId: string) {
       ? AddOnPack.find({
           active: true,
           currency: profile.assignedCurrency,
-          ...(plan.code === "FREE_TRIAL"
+          ...(previewAllAddOnPacks
             ? {}
             : {
                 $or: [
@@ -2451,7 +2531,16 @@ export async function getBillingSummary(companyId: string) {
     payments,
     addOnPacks,
     addOnPurchasesAvailable,
-    purchasedAddOns,
+    addOnEntitlement,
+    purchasedAddOns: (purchasedAddOns as unknown as AnyDocument[]).map(
+      (item) => ({
+        ...item,
+        usable:
+          addOnEntitlement.allowed &&
+          item.status === "ACTIVE" &&
+          new Date(item.expiresAt).getTime() > Date.now(),
+      }),
+    ),
     changes,
     testMode: process.env.BILLING_TEST_MODE !== "false",
     taxNotice:

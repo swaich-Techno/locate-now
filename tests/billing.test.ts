@@ -9,6 +9,7 @@ import {
   countryToBillingRegion,
   defaultCurrencyForRegion,
   downgradeCapacityBlockers,
+  evaluateAddOnEligibility,
   featureEntitled,
   getOverageRequestsFromUsage,
   getRemainingRequestsFromUsage,
@@ -443,6 +444,74 @@ describe("Locate Now subscription and billing model", () => {
           fields.companyId === 1 &&
           fields.idempotencyKey === 1 &&
           options.unique === true,
+      ),
+    ).toBe(true);
+  });
+
+  it("hard-blocks add-ons for Free Trial and Starter subscriptions", () => {
+    const activeTrial = {
+      status: "TRIALING" as const,
+      currentPeriodEnd: addDays(now, 14),
+      trialEnd: addDays(now, 14),
+    };
+
+    expect(
+      evaluateAddOnEligibility({
+        lifecycle: activeTrial,
+        planCode: "FREE_TRIAL",
+        billingPeriod: "TRIAL",
+        now,
+      }),
+    ).toMatchObject({
+      allowed: false,
+      code: "ADD_ON_PLAN_INELIGIBLE",
+    });
+    expect(
+      evaluateAddOnEligibility({
+        lifecycle: activeLifecycle,
+        planCode: "STARTER",
+        billingPeriod: "MONTHLY",
+        now,
+      }),
+    ).toMatchObject({
+      allowed: false,
+      code: "ADD_ON_PLAN_INELIGIBLE",
+    });
+  });
+
+  it("allows add-ons only for an accessible eligible base plan", () => {
+    expect(
+      evaluateAddOnEligibility({
+        lifecycle: activeLifecycle,
+        planCode: "BUSINESS",
+        billingPeriod: "MONTHLY",
+        now,
+      }),
+    ).toMatchObject({ allowed: true });
+    expect(
+      evaluateAddOnEligibility({
+        lifecycle: {
+          status: "SUSPENDED",
+          currentPeriodEnd: addDays(now, 10),
+        },
+        planCode: "BUSINESS",
+        billingPeriod: "MONTHLY",
+        now,
+      }),
+    ).toMatchObject({
+      allowed: false,
+      code: "SUBSCRIPTION_INACTIVE",
+    });
+  });
+
+  it("allows only one purchased add-on per payment", () => {
+    const indexes = PurchasedAddOn.schema.indexes();
+    expect(
+      indexes.some(
+        ([fields, options]) =>
+          fields.paymentId === 1 &&
+          options.unique === true &&
+          options.name === "unique_purchased_add_on_payment",
       ),
     ).toBe(true);
   });
