@@ -1,77 +1,124 @@
 import Link from "next/link";
 import {
+  AlertTriangle,
   ArrowRight,
-  Building2,
+  BadgeCheck,
   Check,
   CircleCheck,
   Clock3,
+  FileCheck2,
   Globe2,
+  Headphones,
   Link2,
   LockKeyhole,
   MapPin,
   Navigation2,
   RadioTower,
+  Route,
   Send,
   ShieldCheck,
-  Signal,
-  Sparkles,
+  Smartphone,
+  Truck,
   Users,
+  Wrench,
 } from "lucide-react";
 import { Brand } from "@/components/brand";
 
 const operations = [
   {
-    name: "Sarah M.",
-    detail: "Field team · Unit 24",
-    status: "Moving",
+    name: "Unit 742",
+    detail: "Roadside repair · I-80",
+    status: "En route",
     time: "Now",
   },
   {
-    name: "Daniel R.",
-    detail: "Service call · Unit 07",
+    name: "Trailer 918",
+    detail: "Reefer service · Job 2048",
     status: "On site",
     time: "1m",
   },
   {
-    name: "Priya K.",
-    detail: "Delivery · Unit 18",
-    status: "Moving",
+    name: "Truck 318",
+    detail: "Recovery call · WO-771",
+    status: "Sharing",
     time: "2m",
   },
 ];
 
 const metrics = [
-  { value: "No app", label: "browser-based sharing", icon: Users },
-  { value: "5 sec", label: "dispatch refresh", icon: Signal },
-  { value: "14 days", label: "free trial period", icon: Clock3 },
-  { value: "10 links", label: "included in trial", icon: Globe2 },
+  { value: "No app", label: "driver browser sharing", icon: Smartphone },
+  { value: "Consent", label: "required before GPS", icon: ShieldCheck },
+  { value: "10 links", label: "free-trial allowance", icon: Link2 },
+  { value: "5 languages", label: "recipient guidance", icon: Globe2 },
 ];
 
 const steps = [
   {
     number: "01",
-    title: "Create a secure link",
-    body: "Add a name or unit, then generate a private location link in seconds.",
+    title: "Dispatch creates a request",
+    body: "Add the job, unit, reason, and duration. Locate Now issues a private, expiring link.",
     icon: Link2,
   },
   {
     number: "02",
-    title: "Share it anywhere",
-    body: "Send the link by text, email, or your team’s existing workflow.",
+    title: "The driver chooses to share",
+    body: "The recipient sees the verified business and purpose, then explicitly grants browser location permission.",
     icon: Send,
   },
   {
     number: "03",
-    title: "See movement live",
-    body: "Follow fresh positions, arrival context, and status from one dashboard.",
+    title: "Dispatch sees a live position",
+    body: "Follow freshness, accuracy, coordinates, and service-call status from one operational workspace.",
     icon: RadioTower,
   },
 ];
 
 const capabilities = [
-  "No app download for the person sharing",
-  "Permission-based and time-limited sharing",
-  "Live operational view for every screen size",
+  "Recipient permission is required before any location is collected",
+  "Secure links expire and can be invalidated only by authorized senders",
+  "The recipient can stop this device at any time without closing the service call",
+];
+
+const truckingUseCases = [
+  "Motor-carrier arrival coordination",
+  "Private-fleet dispatch visibility",
+  "Truck, trailer, and unit recovery",
+  "Consent-based customer ETA confirmation",
+];
+
+const repairUseCases = [
+  "Roadside and mobile truck repair",
+  "Reefer and trailer service calls",
+  "Towing and recovery dispatch",
+  "Fleet-maintenance field coordination",
+];
+
+const faqs = [
+  {
+    question: "Does a driver need to install an app?",
+    answer:
+      "No. The recipient opens a secure link in a supported mobile browser and decides whether to share once or continuously while the page remains active.",
+  },
+  {
+    question: "Can Locate Now track someone without consent?",
+    answer:
+      "No. Browser location is requested only after the recipient presses a clear sharing button. Covert tracking, personal surveillance, and deceptive link sharing are prohibited.",
+  },
+  {
+    question: "Will tracking continue after the phone locks?",
+    answer:
+      "Mobile operating systems may pause a browser when its tab is backgrounded or the screen locks. The page shows connection and freshness status; dependable background tracking would require a future native application.",
+  },
+  {
+    question: "Who can register?",
+    answer:
+      "Only verified trucking, fleet, roadside, towing, recovery, and commercial truck-repair businesses. Accounts remain restricted until business review is complete.",
+  },
+  {
+    question: "How does the free trial work?",
+    answer:
+      "An eligible verified business can use one limited trial, with 10 request links. Trial reuse checks business identity and a trusted browser installation. Add-ons are unavailable on Free Trial and Starter.",
+  },
 ];
 
 export default function HomePage() {
@@ -82,7 +129,7 @@ export default function HomePage() {
           <Brand />
 
           <nav className="ln-nav-links" aria-label="Primary navigation">
-            <a href="#product">Product</a>
+            <a href="#use-cases">Use cases</a>
             <a href="#how-it-works">How it works</a>
             <a href="#pricing">Pricing</a>
             <a href="#security">Security</a>
@@ -93,7 +140,7 @@ export default function HomePage() {
               Log in
             </Link>
             <Link className="ln-button ln-button-primary ln-button-small" href="/signup">
-              Start free
+              Apply for access
               <ArrowRight aria-hidden="true" size={16} strokeWidth={2} />
             </Link>
           </div>
@@ -105,20 +152,21 @@ export default function HomePage() {
           <div className="ln-hero-copy">
             <div className="ln-kicker">
               <span className="ln-live-dot" aria-hidden="true" />
-              Live location intelligence
+              Built for verified trucking operations
             </div>
             <h1>
-              Know where your people are.
-              <span> Right now.</span>
+              Secure location requests.
+              <span> Clearer roadside dispatch.</span>
             </h1>
             <p className="ln-hero-lede">
-              Locate Now gives field teams, dispatchers, and families a clear,
-              consent-first view of live location—without another app to install.
+              Consent-based live location for motor carriers, fleets, roadside
+              repair, towing, and commercial truck service—without asking the
+              driver to install another app.
             </p>
 
             <div className="ln-hero-actions">
               <Link className="ln-button ln-button-primary" href="/signup">
-                Start your free trial
+                Apply as a business
                 <ArrowRight aria-hidden="true" size={18} strokeWidth={2} />
               </Link>
               <a className="ln-button ln-button-secondary" href="#how-it-works">
@@ -128,16 +176,16 @@ export default function HomePage() {
 
             <ul className="ln-inline-trust" aria-label="Trial details">
               <li>
-                <CircleCheck aria-hidden="true" size={16} />
-                14 days free
+                <BadgeCheck aria-hidden="true" size={16} />
+                Verified businesses only
               </li>
               <li>
                 <CircleCheck aria-hidden="true" size={16} />
-                No card required
+                10 trial links
               </li>
               <li>
-                <CircleCheck aria-hidden="true" size={16} />
-                Cancel anytime
+                <ShieldCheck aria-hidden="true" size={16} />
+                Recipient consent required
               </li>
             </ul>
           </div>
@@ -162,11 +210,11 @@ export default function HomePage() {
               <div className="ln-preview-heading">
                 <div>
                   <p>Live operations</p>
-                  <h2>West Coast team</h2>
+                  <h2>Roadside dispatch</h2>
                 </div>
                 <span className="ln-live-pill">
                   <span aria-hidden="true" />
-                  8 live
+                  3 active
                 </span>
               </div>
 
@@ -208,10 +256,10 @@ export default function HomePage() {
                   </span>
                   <div className="ln-map-card">
                     <span className="ln-avatar" aria-hidden="true">
-                      SM
+                      U7
                     </span>
                     <span>
-                      <strong>Sarah M.</strong>
+                      <strong>Unit 742</strong>
                       <small>Updated just now</small>
                     </span>
                     <Navigation2 aria-hidden="true" size={16} />
@@ -226,7 +274,7 @@ export default function HomePage() {
       <section className="ln-trust-band" aria-labelledby="trust-title">
         <div className="ln-container">
           <p className="ln-section-label" id="trust-title">
-            Built for teams that cannot lose the signal
+            Built for commercial operations where arrival context matters
           </p>
           <div className="ln-metric-grid">
             {metrics.map(({ value, label, icon: Icon }) => (
@@ -250,8 +298,8 @@ export default function HomePage() {
               <h2>From request to live location in three steps.</h2>
             </div>
             <p>
-              No installation, training session, or complicated setup. Locate Now
-              works in the browser your team already uses.
+              No driver installation or complicated setup. The verified sender
+              explains the request, and the recipient remains in control.
             </p>
           </div>
 
@@ -269,6 +317,116 @@ export default function HomePage() {
               </li>
             ))}
           </ol>
+        </div>
+      </section>
+
+      <section className="ln-section ln-use-case-section" id="use-cases">
+        <div className="ln-container">
+          <div className="ln-section-heading">
+            <div>
+              <p className="ln-section-label">Commercial operations only</p>
+              <h2>Purpose-built for trucking and roadside service.</h2>
+            </div>
+            <p>
+              Locate Now is not a personal tracker. Access is limited to
+              reviewed businesses with a legitimate dispatch or service need.
+            </p>
+          </div>
+
+          <div className="ln-use-case-grid">
+            <article className="ln-use-case-card">
+              <span className="ln-icon-tile" aria-hidden="true">
+                <Truck size={22} strokeWidth={1.8} />
+              </span>
+              <p className="ln-section-label">Carriers and fleets</p>
+              <h3>Coordinate active trucks without another driver app.</h3>
+              <ul>
+                {truckingUseCases.map((item) => (
+                  <li key={item}>
+                    <Check aria-hidden="true" size={16} />
+                    {item}
+                  </li>
+                ))}
+              </ul>
+            </article>
+
+            <article className="ln-use-case-card">
+              <span className="ln-icon-tile" aria-hidden="true">
+                <Wrench size={22} strokeWidth={1.8} />
+              </span>
+              <p className="ln-section-label">Repair and recovery</p>
+              <h3>Get a technician to the right unit with less back-and-forth.</h3>
+              <ul>
+                {repairUseCases.map((item) => (
+                  <li key={item}>
+                    <Check aria-hidden="true" size={16} />
+                    {item}
+                  </li>
+                ))}
+              </ul>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section className="ln-section ln-driver-section">
+        <div className="ln-container ln-driver-grid">
+          <div className="ln-driver-copy">
+            <p className="ln-section-label">Driver consent experience</p>
+            <h2>The recipient sees who is asking—and why.</h2>
+            <p>
+              Before the browser asks for GPS permission, the driver sees the
+              verified business, job or unit context, duration, expiration, and
+              a plain-language privacy notice.
+            </p>
+            <ul>
+              <li>
+                <BadgeCheck aria-hidden="true" size={18} />
+                Verified company identity
+              </li>
+              <li>
+                <Clock3 aria-hidden="true" size={18} />
+                Clear duration and expiration
+              </li>
+              <li>
+                <Globe2 aria-hidden="true" size={18} />
+                English, Spanish, Hindi, Punjabi, and French guidance
+              </li>
+              <li>
+                <ShieldCheck aria-hidden="true" size={18} />
+                Stop this device at any time; only dispatch closes the request
+              </li>
+            </ul>
+          </div>
+
+          <div className="ln-consent-preview" aria-label="Driver consent screen preview">
+            <div className="ln-consent-company">
+              <span aria-hidden="true">
+                <Truck size={22} />
+              </span>
+              <span>
+                <small>Verified requester</small>
+                <strong>Northline Fleet Service</strong>
+              </span>
+              <BadgeCheck aria-hidden="true" size={19} />
+            </div>
+            <div className="ln-consent-context">
+              <span>Roadside repair · Job 2048</span>
+              <h3>Share your location with dispatch?</h3>
+              <p>
+                Your position helps the technician find Unit 742. Sharing ends
+                when you stop this device, the sender closes the request, or the
+                link expires.
+              </p>
+            </div>
+            <button className="ln-button ln-button-primary" type="button">
+              <MapPin aria-hidden="true" size={18} />
+              Share live location
+            </button>
+            <small className="ln-consent-note">
+              GPS is not requested until this button is pressed.
+            </small>
+          </div>
         </div>
       </section>
 
@@ -306,40 +464,172 @@ export default function HomePage() {
         </div>
       </section>
 
-      <section className="ln-section" id="pricing">
-        <div className="ln-container ln-pricing-card">
-          <div className="ln-pricing-icon" aria-hidden="true">
-            <Building2 size={28} strokeWidth={1.7} />
-          </div>
-          <div className="ln-pricing-copy">
-            <p className="ln-section-label">Pricing that grows with you</p>
-            <h2>Start small. Stay ready for what is next.</h2>
+      <section className="ln-section ln-verification-section">
+        <div className="ln-container">
+          <div className="ln-section-heading">
+            <div>
+              <p className="ln-section-label">Business verification</p>
+              <h2>Operational access starts after review.</h2>
+            </div>
             <p>
-              Try every essential location feature free for 14 days, then choose
-              the plan that matches your team.
+              New accounts can secure their login and complete an application,
+              but cannot create tracking links, invite users, export data, or
+              activate billing until the business is verified.
             </p>
           </div>
-          <div className="ln-pricing-actions">
-            <span>
-              <Sparkles aria-hidden="true" size={16} />
-              Free trial, no card
-            </span>
-            <Link className="ln-button ln-button-primary" href="/signup">
-              Explore Locate Now
-              <ArrowRight aria-hidden="true" size={18} />
-            </Link>
+          <div className="ln-verification-grid">
+            <article>
+              <span>1</span>
+              <FileCheck2 aria-hidden="true" size={22} />
+              <h3>Submit business details</h3>
+              <p>Provide carrier or repair registration and an authorized representative.</p>
+            </article>
+            <article>
+              <span>2</span>
+              <BadgeCheck aria-hidden="true" size={22} />
+              <h3>Complete review</h3>
+              <p>Registration, business contact, address, and supporting evidence are compared.</p>
+            </article>
+            <article>
+              <span>3</span>
+              <Route aria-hidden="true" size={22} />
+              <h3>Activate the workspace</h3>
+              <p>An eligible business can activate one limited trial and begin consent-based requests.</p>
+            </article>
           </div>
+        </div>
+      </section>
+
+      <section className="ln-section" id="pricing">
+        <div className="ln-container">
+          <div className="ln-section-heading">
+            <div>
+              <p className="ln-section-label">Country-aware plans</p>
+              <h2>Start with the dispatch essentials.</h2>
+            </div>
+            <p>
+              Paid pricing is localized to the company’s selected country and
+              billing currency. Initial paid markets are India, Canada, and the
+              United States.
+            </p>
+          </div>
+          <div className="ln-plan-grid">
+            <article>
+              <p className="ln-section-label">Free Trial</p>
+              <h3>Verify the workflow</h3>
+              <strong>10 request links</strong>
+              <ul>
+                <li><Check size={16} /> One verified company admin</li>
+                <li><Check size={16} /> Basic live and one-time requests</li>
+                <li><Check size={16} /> Current coordinates and Maps opening</li>
+              </ul>
+              <p className="ln-plan-lock">
+                <LockKeyhole size={15} />
+                One per verified business and trusted installation. No add-ons.
+              </p>
+            </article>
+            <article>
+              <p className="ln-section-label">Starter</p>
+              <h3>Core dispatch</h3>
+              <strong>Localized monthly pricing</strong>
+              <ul>
+                <li><Check size={16} /> Paid base subscription</li>
+                <li><Check size={16} /> Standard request allowance</li>
+                <li><Check size={16} /> Operational dashboard and history</li>
+              </ul>
+              <p className="ln-plan-lock">
+                <LockKeyhole size={15} />
+                Add-on packs begin on Business.
+              </p>
+            </article>
+            <article className="is-featured">
+              <p className="ln-section-label">Business</p>
+              <h3>Growing operations</h3>
+              <strong>Localized monthly pricing</strong>
+              <ul>
+                <li><Check size={16} /> Expanded teams and branches</li>
+                <li><Check size={16} /> Eligible add-on request packs</li>
+                <li><Check size={16} /> Advanced entitled workflows</li>
+              </ul>
+              <Link className="ln-button ln-button-primary" href="/signup">
+                Apply for access
+                <ArrowRight aria-hidden="true" size={18} />
+              </Link>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section className="ln-section ln-limitations-section">
+        <div className="ln-container ln-limitations-grid">
+          <div>
+            <p className="ln-section-label">Know the operating limits</p>
+            <h2>Clear expectations before the first request.</h2>
+          </div>
+          <ul>
+            <li>
+              <AlertTriangle aria-hidden="true" size={19} />
+              Browser tracking is foreground-first and may pause when the phone
+              locks or the tab is backgrounded.
+            </li>
+            <li>
+              <Users aria-hidden="true" size={19} />
+              The free trial is limited to one verified business and trusted
+              browser installation, even when another email is used.
+            </li>
+            <li>
+              <LockKeyhole aria-hidden="true" size={19} />
+              Add-ons cannot be purchased or activated on Free Trial or Starter.
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section className="ln-section ln-faq-section" id="faq">
+        <div className="ln-container ln-faq-grid">
+          <div>
+            <p className="ln-section-label">Frequently asked questions</p>
+            <h2>Consent, verification, and tracking—explained.</h2>
+          </div>
+          <div className="ln-faq-list">
+            {faqs.map((faq) => (
+              <details key={faq.question}>
+                <summary>{faq.question}</summary>
+                <p>{faq.answer}</p>
+              </details>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="ln-section ln-support-section">
+        <div className="ln-container ln-support-card">
+          <span className="ln-icon-tile" aria-hidden="true">
+            <Headphones size={23} />
+          </span>
+          <div>
+            <p className="ln-section-label">Support and verification help</p>
+            <h2>Have a legitimate operation that needs review?</h2>
+            <p>
+              Sign in to contact support, check verification status, or appeal a
+              trial decision. Never send sensitive documents through an
+              unapproved public channel.
+            </p>
+          </div>
+          <Link className="ln-button ln-button-secondary" href="/login">
+            Open support
+          </Link>
         </div>
       </section>
 
       <section className="ln-final-cta">
         <div className="ln-container">
           <div>
-            <p className="ln-section-label">Move with clarity</p>
-            <h2>Give every live operation one clear view.</h2>
+            <p className="ln-section-label">Dispatch with consent</p>
+            <h2>Bring roadside location requests into one trusted workflow.</h2>
           </div>
           <Link className="ln-button ln-button-light" href="/signup">
-            Start tracking smarter
+            Apply as a verified business
             <ArrowRight aria-hidden="true" size={18} />
           </Link>
         </div>
@@ -348,11 +638,13 @@ export default function HomePage() {
       <footer className="ln-footer">
         <div className="ln-container ln-footer-inner">
           <Brand />
-          <p>Consent-first live location for teams that move.</p>
+          <p>Consent-based location requests for verified trucking operations.</p>
           <nav aria-label="Footer navigation">
             <Link href="/login">Log in</Link>
-            <a href="#security">Security</a>
-            <a href="#pricing">Pricing</a>
+            <Link href="/terms">Terms</Link>
+            <Link href="/privacy">Privacy</Link>
+            <Link href="/legal/location-consent">Consent</Link>
+            <Link href="/legal/acceptable-use">Acceptable use</Link>
           </nav>
           <small>© {new Date().getFullYear()} Locate Now</small>
         </div>

@@ -32,6 +32,7 @@ import {
   Settings,
   Share2,
   ShieldCheck,
+  Satellite,
   Square,
   Users,
   X,
@@ -41,6 +42,9 @@ import type { SessionUser } from "@/lib/auth";
 import {
   formatCoordinatePair,
   googleMapsPointUrl,
+  googleMapsSatelliteUrl,
+  parseCoordinateInput,
+  validateCoordinatePair,
 } from "@/lib/location-coordinates";
 
 type LatestLocation = {
@@ -133,7 +137,7 @@ export function DashboardClient({ user }: { user: SessionUser }) {
   const [createdLink, setCreatedLink] = useState("");
   const [copied, setCopied] = useState(false);
   const [locationAction, setLocationAction] = useState<
-    "copy" | "share" | ""
+    "copy" | "details" | "share" | ""
   >("");
   const [locationShareStatus, setLocationShareStatus] = useState({
     requestId: "",
@@ -142,6 +146,15 @@ export function DashboardClient({ user }: { user: SessionUser }) {
   const [billing, setBilling] = useState<BillingPeek | null>(null);
   const [lastRefresh, setLastRefresh] = useState<Date | null>(null);
   const [now, setNow] = useState(0);
+  const [manualLatitude, setManualLatitude] = useState("");
+  const [manualLongitude, setManualLongitude] = useState("");
+  const [manualPaste, setManualPaste] = useState("");
+  const [manualCoordinateError, setManualCoordinateError] = useState("");
+  const [manualCoordinate, setManualCoordinate] = useState<{
+    requestId: string;
+    latitude: number;
+    longitude: number;
+  } | null>(null);
 
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setRefreshing(true);
@@ -264,6 +277,94 @@ export function DashboardClient({ user }: { user: SessionUser }) {
     }
   }
 
+  async function copyLocationDetails(item: TrackingItem) {
+    if (!item.latestLocation || locationAction) return;
+    setLocationAction("details");
+    setLocationShareStatus({ requestId: item.id, message: "" });
+    const location = item.latestLocation;
+    const details = [
+      `Latitude: ${location.latitude.toFixed(6)}`,
+      `Longitude: ${location.longitude.toFixed(6)}`,
+      `Accuracy: ${accuracy(location.accuracy)}`,
+      `Captured: ${new Date(location.capturedAt).toISOString()}`,
+      `Received: ${new Date(location.receivedAt).toISOString()}`,
+      `Speed: ${location.speed == null ? "Unavailable" : `${(location.speed * 3.6).toFixed(1)} km/h`}`,
+      `Heading: ${location.heading == null ? "Unavailable" : `${location.heading.toFixed(0)}°`}`,
+    ].join("\n");
+    try {
+      await navigator.clipboard.writeText(details);
+      setLocationShareStatus({
+        requestId: item.id,
+        message: "Full location details copied.",
+      });
+    } catch {
+      setLocationShareStatus({
+        requestId: item.id,
+        message: "Clipboard access is unavailable on this device.",
+      });
+    } finally {
+      setLocationAction("");
+    }
+  }
+
+  async function copySingleCoordinate(
+    item: TrackingItem,
+    axis: "latitude" | "longitude",
+  ) {
+    if (!item.latestLocation || locationAction) return;
+    setLocationAction("copy");
+    setLocationShareStatus({ requestId: item.id, message: "" });
+    try {
+      await navigator.clipboard.writeText(
+        item.latestLocation[axis].toFixed(6),
+      );
+      setLocationShareStatus({
+        requestId: item.id,
+        message: `${axis === "latitude" ? "Latitude" : "Longitude"} copied.`,
+      });
+    } catch {
+      setLocationShareStatus({
+        requestId: item.id,
+        message: "Clipboard access is unavailable on this device.",
+      });
+    } finally {
+      setLocationAction("");
+    }
+  }
+
+  function goToCoordinates(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected) return;
+    setManualCoordinateError("");
+    try {
+      const parsed = manualPaste.trim()
+        ? parseCoordinateInput(manualPaste)
+        : manualLatitude.trim() && manualLongitude.trim()
+          ? validateCoordinatePair(
+              Number(manualLatitude),
+              Number(manualLongitude),
+            )
+          : (() => {
+              throw new RangeError(
+                "Enter latitude and longitude, or paste coordinates or a supported Google Maps URL.",
+              );
+            })();
+      setManualLatitude(parsed.latitude.toString());
+      setManualLongitude(parsed.longitude.toString());
+      setManualCoordinate({
+        requestId: selected.id,
+        latitude: parsed.latitude,
+        longitude: parsed.longitude,
+      });
+    } catch (coordinateError) {
+      setManualCoordinateError(
+        coordinateError instanceof Error
+          ? coordinateError.message
+          : "The coordinates could not be parsed.",
+      );
+    }
+  }
+
   async function shareLatestPoint(item: TrackingItem) {
     if (!item.latestLocation || locationAction) return;
     const coordinates = formatCoordinatePair(
@@ -335,8 +436,15 @@ export function DashboardClient({ user }: { user: SessionUser }) {
     window.location.href = "/";
   }
 
-  const mapUrl = selected?.latestLocation
-    ? `https://maps.google.com/maps?q=${selected.latestLocation.latitude},${selected.latestLocation.longitude}&z=16&output=embed`
+  const selectedManualCoordinate =
+    selected && manualCoordinate?.requestId === selected.id
+      ? manualCoordinate
+      : null;
+  const mapPoint = selectedManualCoordinate ?? selected?.latestLocation;
+  const mapUrl = mapPoint
+    ? `https://maps.google.com/maps?q=${encodeURIComponent(
+        formatCoordinatePair(mapPoint.latitude, mapPoint.longitude),
+      )}&z=16&output=embed`
     : "";
 
   return (
@@ -502,10 +610,13 @@ export function DashboardClient({ user }: { user: SessionUser }) {
                       <p>{selected.vehicleLabel || selected.title}</p>
                     </div>
                     <div className="map-actions">
-                      {selected.latestLocation && (
+                      {mapPoint && (
                         <a
                           className="secondary-action compact"
-                          href={`https://www.google.com/maps?q=${selected.latestLocation.latitude},${selected.latestLocation.longitude}`}
+                          href={googleMapsPointUrl(
+                            mapPoint.latitude,
+                            mapPoint.longitude,
+                          )}
                           target="_blank"
                           rel="noreferrer"
                         >
@@ -530,8 +641,97 @@ export function DashboardClient({ user }: { user: SessionUser }) {
                       </div>
                     )}
                     <div className="map-attribution-badge">
-                      <Activity size={15} /> {selected.pingCount} location update{selected.pingCount === 1 ? "" : "s"}
+                      {selectedManualCoordinate ? (
+                        <>
+                          <Crosshair size={15} /> Manual search pin · driver
+                          location unchanged
+                        </>
+                      ) : (
+                        <>
+                          <Activity size={15} /> {selected.pingCount} location
+                          update{selected.pingCount === 1 ? "" : "s"}
+                        </>
+                      )}
                     </div>
+                  </div>
+                  <div className="coordinate-search-tool">
+                    <div>
+                      <span className="coordinate-icon" aria-hidden="true">
+                        <Navigation size={18} />
+                      </span>
+                      <span>
+                        <strong>Go to coordinates</strong>
+                        <small>
+                          Center a separate manual pin without changing the
+                          tracked driver location.
+                        </small>
+                      </span>
+                    </div>
+                    <form onSubmit={goToCoordinates}>
+                      <label>
+                        <span>Latitude</span>
+                        <input
+                          inputMode="decimal"
+                          onChange={(event) => {
+                            setManualLatitude(event.target.value);
+                            setManualPaste("");
+                          }}
+                          placeholder="40.712776"
+                          value={manualLatitude}
+                        />
+                      </label>
+                      <label>
+                        <span>Longitude</span>
+                        <input
+                          inputMode="decimal"
+                          onChange={(event) => {
+                            setManualLongitude(event.target.value);
+                            setManualPaste("");
+                          }}
+                          placeholder="-74.005974"
+                          value={manualLongitude}
+                        />
+                      </label>
+                      <label className="coordinate-paste-field">
+                        <span>Or paste coordinates / Google Maps URL</span>
+                        <input
+                          onChange={(event) =>
+                            setManualPaste(event.target.value)
+                          }
+                          placeholder="40.712776, -74.005974"
+                          value={manualPaste}
+                        />
+                      </label>
+                      <button className="secondary-action compact" type="submit">
+                        <Crosshair size={16} />
+                        Place manual pin
+                      </button>
+                      {selectedManualCoordinate ? (
+                        <button
+                          className="text-action"
+                          onClick={() => {
+                            setManualCoordinate(null);
+                            setManualCoordinateError("");
+                          }}
+                          type="button"
+                        >
+                          Return to live location
+                        </button>
+                      ) : null}
+                    </form>
+                    <span
+                      aria-live="polite"
+                      className="coordinate-search-status"
+                      role="status"
+                    >
+                      {manualCoordinateError ||
+                        (selectedManualCoordinate
+                          ? `Manual pin: ${formatCoordinatePair(
+                              selectedManualCoordinate.latitude,
+                              selectedManualCoordinate.longitude,
+                            )}. Driver location is unchanged.`
+                          : "")}
+                    </span>
                   </div>
                   {selected.latestLocation && (
                     <div className="coordinate-strip">
@@ -587,6 +787,45 @@ export function DashboardClient({ user }: { user: SessionUser }) {
                         <button
                           className="secondary-action compact"
                           disabled={Boolean(locationAction)}
+                          onClick={() =>
+                            void copySingleCoordinate(selected, "latitude")
+                          }
+                          type="button"
+                        >
+                          <Copy aria-hidden="true" size={16} />
+                          Latitude
+                        </button>
+                        <button
+                          className="secondary-action compact"
+                          disabled={Boolean(locationAction)}
+                          onClick={() =>
+                            void copySingleCoordinate(selected, "longitude")
+                          }
+                          type="button"
+                        >
+                          <Copy aria-hidden="true" size={16} />
+                          Longitude
+                        </button>
+                        <button
+                          className="secondary-action compact"
+                          disabled={Boolean(locationAction)}
+                          onClick={() => void copyLocationDetails(selected)}
+                          type="button"
+                        >
+                          {locationAction === "details" ? (
+                            <LoaderCircle
+                              aria-hidden="true"
+                              className="is-spinning"
+                              size={16}
+                            />
+                          ) : (
+                            <Clipboard aria-hidden="true" size={16} />
+                          )}
+                          Full details
+                        </button>
+                        <button
+                          className="secondary-action compact"
+                          disabled={Boolean(locationAction)}
                           onClick={() => void shareLatestPoint(selected)}
                           type="button"
                         >
@@ -601,6 +840,18 @@ export function DashboardClient({ user }: { user: SessionUser }) {
                           )}
                           Share latest point
                         </button>
+                        <a
+                          className="secondary-action compact"
+                          href={googleMapsSatelliteUrl(
+                            selected.latestLocation.latitude,
+                            selected.latestLocation.longitude,
+                          )}
+                          rel="noreferrer"
+                          target="_blank"
+                        >
+                          <Satellite aria-hidden="true" size={16} />
+                          Satellite
+                        </a>
                       </div>
                       <span
                         aria-live="polite"

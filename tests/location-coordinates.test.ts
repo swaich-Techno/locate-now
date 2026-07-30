@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   formatCoordinatePair,
   googleMapsPointUrl,
+  googleMapsSatelliteUrl,
+  parseCoordinateInput,
   validateCoordinatePair,
 } from "../lib/location-coordinates";
 
@@ -57,5 +59,45 @@ describe("location coordinate helpers", () => {
     expect(result).toBe(
       "https://www.google.com/maps/search/?api=1&query=43.653226%2C-79.383184",
     );
+  });
+
+  it("builds a satellite map URL without interpolating unsafe input", () => {
+    const url = new URL(googleMapsSatelliteUrl(40.712776, -74.005974));
+    expect(url.protocol).toBe("https:");
+    expect(url.hostname).toBe("www.google.com");
+    expect(url.searchParams.get("map_action")).toBe("map");
+    expect(url.searchParams.get("center")).toBe("40.712776,-74.005974");
+    expect(url.searchParams.get("basemap")).toBe("satellite");
+  });
+
+  it.each([
+    ["40.712776, -74.005974", 40.712776, -74.005974],
+    ["40.712776 -74.005974", 40.712776, -74.005974],
+    [
+      "https://www.google.com/maps/search/?api=1&query=40.712776%2C-74.005974",
+      40.712776,
+      -74.005974,
+    ],
+    [
+      "https://maps.google.com/maps/@40.712776,-74.005974,16z",
+      40.712776,
+      -74.005974,
+    ],
+  ])("parses supported coordinate input %s", (input, latitude, longitude) => {
+    expect(parseCoordinateInput(input)).toEqual({ latitude, longitude });
+  });
+
+  it.each([
+    "",
+    "40.712776",
+    "91, 0",
+    "0, 181",
+    "javascript:alert(1)",
+    "<script>40, -74</script>",
+    "https://example.com/maps?q=40.7,-74",
+    "http://www.google.com/maps?q=40.7,-74",
+    "https://www.google.com/maps/place/New+York",
+  ])("rejects unsupported or unsafe coordinate input %s", (input) => {
+    expect(() => parseCoordinateInput(input)).toThrow(RangeError);
   });
 });
