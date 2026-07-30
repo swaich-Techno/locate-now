@@ -10,6 +10,13 @@ import {
   recipientTrackingActionMutation,
 } from "../lib/tracking-delivery";
 import {
+  canManageTrackingRequest,
+  classifyTrackingAccessTokenHash,
+  createTrackingAccessToken,
+  senderActionAllowedStatuses,
+  senderActionFields,
+} from "../lib/tracking-lifecycle";
+import {
   TRACKING_QUEUE_MAX_AGE_MS,
   TRACKING_QUEUE_MAX_EVENTS,
   pruneTrackingQueue,
@@ -120,6 +127,22 @@ describe("consent-safe tracking lifecycle", () => {
     );
     expect(TrackingRequest.schema.path("latestLocation")).toBeDefined();
     expect(
+      TrackingRequest.schema.path("replacedAccessTokenHashes"),
+    ).toBeDefined();
+    expect(TrackingRequest.schema.path("accessTokenHash")?.options.select).toBe(
+      false,
+    );
+    expect(
+      TrackingRequest.schema.path("replacedAccessTokenHashes")?.options.select,
+    ).toBe(false);
+    expect(
+      TrackingRequest.schema.indexes().some(
+        ([fields, options]) =>
+          fields.replacedAccessTokenHashes === 1 &&
+          options.name === "replaced_tracking_access_tokens",
+      ),
+    ).toBe(true);
+    expect(
       LocationPing.schema.indexes().some(
         ([fields, options]) =>
           fields.trackingRequestId === 1 &&
@@ -128,6 +151,93 @@ describe("consent-safe tracking lifecycle", () => {
           options.name === "unique_tracking_client_event",
       ),
     ).toBe(true);
+  });
+
+  it("authorizes only the sender or a company administrator in the same tenant", () => {
+    const request = { companyId: "company-1", createdById: "sender-1" };
+    expect(
+      canManageTrackingRequest(
+        {
+          id: "sender-1",
+          companyId: "company-1",
+          role: "DISPATCH",
+        },
+        request,
+      ),
+    ).toBe(true);
+    expect(
+      canManageTrackingRequest(
+        {
+          id: "admin-1",
+          companyId: "company-1",
+          role: "COMPANY_ADMIN",
+        },
+        request,
+      ),
+    ).toBe(true);
+    expect(
+      canManageTrackingRequest(
+        {
+          id: "dispatcher-2",
+          companyId: "company-1",
+          role: "DISPATCH",
+        },
+        request,
+      ),
+    ).toBe(false);
+    expect(
+      canManageTrackingRequest(
+        {
+          id: "admin-2",
+          companyId: "company-2",
+          role: "COMPANY_ADMIN",
+        },
+        request,
+      ),
+    ).toBe(false);
+  });
+
+  it("ends and archives requests only through sender lifecycle transitions", () => {
+    const occurredAt = new Date("2026-07-29T13:00:00.000Z");
+    expect(senderActionAllowedStatuses("END")).toContain("RECIPIENT_STOPPED");
+    expect(senderActionFields("END", "sender-1", occurredAt)).toEqual({
+      status: "ENDED_BY_SENDER",
+      endedAt: occurredAt,
+      endedById: "sender-1",
+    });
+    expect(senderActionAllowedStatuses("ARCHIVE")).toEqual([
+      "ENDED_BY_SENDER",
+      "COMPLETED",
+      "CANCELLED",
+      "EXPIRED",
+    ]);
+    expect(senderActionFields("ARCHIVE", "admin-1", occurredAt)).toEqual({
+      status: "ARCHIVED",
+      archivedAt: occurredAt,
+      archivedById: "admin-1",
+    });
+  });
+
+  it("rotates opaque tokens without storing or accepting the raw value", () => {
+    const first = createTrackingAccessToken();
+    const replacement = createTrackingAccessToken();
+
+    expect(first.token).not.toBe(first.hash);
+    expect(first.hash).toHaveLength(64);
+    expect(replacement.hash).not.toBe(first.hash);
+    const record = {
+      accessTokenHash: replacement.hash,
+      replacedAccessTokenHashes: [first.hash],
+    };
+    expect(classifyTrackingAccessTokenHash(record, replacement.hash)).toBe(
+      "ACTIVE",
+    );
+    expect(classifyTrackingAccessTokenHash(record, first.hash)).toBe(
+      "REPLACED",
+    );
+    expect(
+      classifyTrackingAccessTokenHash(record, "0".repeat(64)),
+    ).toBe("NO_MATCH");
   });
 });
 

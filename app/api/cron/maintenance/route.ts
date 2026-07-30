@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { runBillingMaintenance } from "@/lib/billing/service";
 import { dbConnect } from "@/lib/db";
 import { handleRouteError, HttpError, jsonSuccess } from "@/lib/http";
+import { TRACKING_OPEN_STATUSES } from "@/lib/tracking-delivery";
 import { AuditLog, TrackingRequest } from "@/models";
 
 export const runtime = "nodejs";
@@ -43,7 +44,7 @@ async function handler(request: Request) {
     const billing = await runBillingMaintenance(now);
     const expired = await TrackingRequest.updateMany(
       {
-        status: { $in: ["DRAFT", "ACTIVE"] },
+        status: { $in: [...TRACKING_OPEN_STATUSES] },
         expiresAt: { $lte: now },
       },
       {

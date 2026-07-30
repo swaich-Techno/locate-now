@@ -1,7 +1,7 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { Types } from "mongoose";
 import { z } from "zod";
-import { requireCompanySession } from "@/lib/auth";
+import { requireVerifiedCompanySession } from "@/lib/auth";
 import { dbConnect } from "@/lib/db";
 import {
   assertRateLimit,
@@ -13,6 +13,7 @@ import {
   jsonSuccess,
   readJson,
 } from "@/lib/http";
+import { createTrackingAccessToken } from "@/lib/tracking-lifecycle";
 import { AuditLog, LocationPing, TrackingRequest } from "@/models";
 
 export const runtime = "nodejs";
@@ -28,10 +29,6 @@ const createRequestSchema = z
     expiresInHours: z.number().int().min(1).max(168).default(24),
   })
   .strict();
-
-function hashToken(token: string) {
-  return createHash("sha256").update(token).digest("hex");
-}
 
 async function billingGuard(companyId: string, key: string) {
   const billing = await import("@/lib/billing/service");
@@ -49,7 +46,7 @@ async function billingGuard(companyId: string, key: string) {
 
 export async function GET(request: Request) {
   try {
-    const session = await requireCompanySession(request);
+    const session = await requireVerifiedCompanySession(request);
     await dbConnect();
 
     const requests = await TrackingRequest.find({ companyId: session.companyId })
@@ -95,6 +92,9 @@ export async function GET(request: Request) {
         driverName: item.driverName,
         driverPhone: item.driverPhone ?? "",
         vehicleLabel: item.vehicleLabel ?? "",
+        canManage:
+          session.isCompanyAdmin ||
+          String(item.createdById) === session.id,
         status: item.status,
         startsAt: item.startsAt,
         expiresAt: item.expiresAt,
@@ -116,7 +116,7 @@ export async function POST(request: Request) {
   let createdId = "";
   try {
     assertSameOrigin(request);
-    const session = await requireCompanySession(request);
+    const session = await requireVerifiedCompanySession(request);
     const ipAddress = getClientIp(request);
     assertRateLimit(`create-request:${session.companyId}:${ipAddress}`, {
       limit: 30,
@@ -125,7 +125,7 @@ export async function POST(request: Request) {
     const input = await readJson(request, createRequestSchema);
     await dbConnect();
 
-    const token = randomBytes(32).toString("base64url");
+    const { token, hash: accessTokenHash } = createTrackingAccessToken();
     const publicId = randomUUID();
     const startsAt = new Date();
     const expiresInHours = input.expiresInHours ?? 24;
@@ -137,12 +137,12 @@ export async function POST(request: Request) {
       companyId: session.companyId,
       createdById: session.id,
       publicId,
-      accessTokenHash: hashToken(token),
+      accessTokenHash,
       title: input.title || `${input.driverName} live location`,
       driverName: input.driverName,
       driverPhone: input.driverPhone || null,
       vehicleLabel: input.vehicleLabel || null,
-      status: "ACTIVE",
+      status: "CREATED",
       startsAt,
       expiresAt,
       notes: input.notes || null,

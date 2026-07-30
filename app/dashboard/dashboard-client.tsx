@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   Activity,
   AlertCircle,
+  Archive,
   Bell,
   Building2,
   Check,
@@ -65,7 +66,23 @@ type TrackingItem = {
   driverName: string;
   driverPhone: string;
   vehicleLabel: string;
-  status: "DRAFT" | "ACTIVE" | "COMPLETED" | "CANCELLED" | "EXPIRED";
+  canManage: boolean;
+  status:
+    | "DRAFT"
+    | "CREATED"
+    | "MESSAGE_SENT"
+    | "LINK_OPENED"
+    | "WAITING_FOR_PERMISSION"
+    | "ACTIVE"
+    | "LOCATION_STALE"
+    | "RECIPIENT_STOPPED"
+    | "RECIPIENT_OFFLINE"
+    | "ENDED_BY_SENDER"
+    | "COMPLETED"
+    | "CANCELLED"
+    | "EXPIRED"
+    | "LINK_REPLACED"
+    | "ARCHIVED";
   startsAt: string;
   expiresAt: string;
   consentedAt: string | null;
@@ -101,6 +118,25 @@ const emptyForm = {
   expiresInHours: "24",
 };
 
+const OPEN_REQUEST_STATUSES = new Set<TrackingItem["status"]>([
+  "DRAFT",
+  "CREATED",
+  "MESSAGE_SENT",
+  "LINK_OPENED",
+  "WAITING_FOR_PERMISSION",
+  "ACTIVE",
+  "LOCATION_STALE",
+  "RECIPIENT_STOPPED",
+  "RECIPIENT_OFFLINE",
+]);
+
+const ARCHIVABLE_REQUEST_STATUSES = new Set<TrackingItem["status"]>([
+  "ENDED_BY_SENDER",
+  "COMPLETED",
+  "CANCELLED",
+  "EXPIRED",
+]);
+
 function ago(value: string | null | undefined, now: number) {
   if (!value) return "Waiting";
   const delta = Math.max(0, now - new Date(value).getTime());
@@ -116,10 +152,24 @@ function accuracy(value?: number) {
 }
 
 function statusLabel(item: TrackingItem, now: number) {
-  if (item.status !== "ACTIVE") return item.status.toLowerCase();
-  if (!item.latestLocation) return "link opened";
-  const age = now - new Date(item.latestLocation.capturedAt).getTime();
-  return age <= 45_000 ? "live now" : "last seen";
+  if (item.status === "ACTIVE") {
+    if (!item.latestLocation) return "sharing active";
+    const age = now - new Date(item.latestLocation.capturedAt).getTime();
+    return age <= 45_000 ? "live now" : "last seen";
+  }
+  const labels: Partial<Record<TrackingItem["status"], string>> = {
+    DRAFT: "draft",
+    CREATED: "ready to send",
+    MESSAGE_SENT: "message sent",
+    LINK_OPENED: "link opened",
+    WAITING_FOR_PERMISSION: "permission pending",
+    LOCATION_STALE: "location stale",
+    RECIPIENT_STOPPED: "sharing stopped",
+    RECIPIENT_OFFLINE: "recipient offline",
+    ENDED_BY_SENDER: "ended by sender",
+    LINK_REPLACED: "link replaced",
+  };
+  return labels[item.status] ?? item.status.toLowerCase();
 }
 
 export function DashboardClient({ user }: { user: SessionUser }) {
@@ -135,7 +185,9 @@ export function DashboardClient({ user }: { user: SessionUser }) {
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState("");
   const [createdLink, setCreatedLink] = useState("");
+  const [createdRequestId, setCreatedRequestId] = useState("");
   const [copied, setCopied] = useState(false);
+  const [requestAction, setRequestAction] = useState("");
   const [locationAction, setLocationAction] = useState<
     "copy" | "details" | "share" | ""
   >("");
@@ -213,7 +265,9 @@ export function DashboardClient({ user }: { user: SessionUser }) {
     if (!item.latestLocation || item.status !== "ACTIVE") return false;
     return now - new Date(item.latestLocation.capturedAt).getTime() <= 45_000;
   }).length;
-  const pendingCount = items.filter((item) => item.status === "ACTIVE" && !item.latestLocation).length;
+  const pendingCount = items.filter(
+    (item) => OPEN_REQUEST_STATUSES.has(item.status) && !item.latestLocation,
+  ).length;
 
   async function createRequest(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -231,9 +285,14 @@ export function DashboardClient({ user }: { user: SessionUser }) {
           expiresInHours: Number(form.expiresInHours),
         }),
       });
-      const payload = (await response.json()) as ApiEnvelope<{ trackingUrl: string }>;
+      const payload = (await response.json()) as ApiEnvelope<{
+        request: { id: string };
+        trackingUrl: string;
+      }>;
       if (!payload.ok) throw new Error(payload.error.message);
       setCreatedLink(payload.data.trackingUrl);
+      setCreatedRequestId(payload.data.request.id);
+      setShowCreate(false);
       setForm(emptyForm);
       void load(true);
     } catch (createError) {
@@ -248,7 +307,29 @@ export function DashboardClient({ user }: { user: SessionUser }) {
   async function copyLink() {
     await navigator.clipboard.writeText(createdLink);
     setCopied(true);
+    if (createdRequestId) void markLinkSent(createdRequestId);
     window.setTimeout(() => setCopied(false), 2_000);
+  }
+
+  async function markLinkSent(requestId: string) {
+    try {
+      const response = await fetch(`/api/requests/${requestId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "MARK_SENT" }),
+      });
+      const payload = (await response.json()) as ApiEnvelope<{
+        status: string;
+      }>;
+      if (!payload.ok) throw new Error(payload.error.message);
+      void load(true);
+    } catch (markError) {
+      setError(
+        markError instanceof Error
+          ? markError.message
+          : "The link was shared, but its delivery state could not be recorded.",
+      );
+    }
   }
 
   async function copyCoordinates(item: TrackingItem) {
@@ -417,18 +498,71 @@ export function DashboardClient({ user }: { user: SessionUser }) {
     }
   }
 
-  async function endRequest(item: TrackingItem, action: "CANCEL" | "COMPLETE") {
-    const response = await fetch(`/api/requests/${item.id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action }),
-    });
-    const payload = (await response.json()) as ApiEnvelope<{ status: string }>;
-    if (!payload.ok) {
-      setError(payload.error.message);
-      return;
+  async function manageRequest(
+    item: TrackingItem,
+    action: "END" | "ARCHIVE",
+  ) {
+    const confirmed = window.confirm(
+      action === "END"
+        ? `End the location request for ${item.driverName}? The current link will stop accepting location updates immediately.`
+        : `Archive the completed request for ${item.driverName}?`,
+    );
+    if (!confirmed) return;
+
+    setRequestAction(`${action}:${item.id}`);
+    try {
+      const response = await fetch(`/api/requests/${item.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const payload = (await response.json()) as ApiEnvelope<{
+        status: string;
+      }>;
+      if (!payload.ok) throw new Error(payload.error.message);
+      setError("");
+      void load(true);
+    } catch (actionError) {
+      setError(
+        actionError instanceof Error
+          ? actionError.message
+          : "The request could not be updated.",
+      );
+    } finally {
+      setRequestAction("");
     }
-    void load(true);
+  }
+
+  async function regenerateLink(item: TrackingItem) {
+    const confirmed = window.confirm(
+      `Replace the secure link for ${item.driverName}? The current link will stop working immediately, including on a device that is already sharing.`,
+    );
+    if (!confirmed) return;
+
+    setRequestAction(`REGENERATE:${item.id}`);
+    try {
+      const response = await fetch(`/api/requests/${item.id}/regenerate`, {
+        method: "POST",
+      });
+      const payload = (await response.json()) as ApiEnvelope<{
+        request: { id: string };
+        trackingUrl: string;
+      }>;
+      if (!payload.ok) throw new Error(payload.error.message);
+      setCreatedLink(payload.data.trackingUrl);
+      setCreatedRequestId(payload.data.request.id);
+      setCopied(false);
+      setError("");
+      void load(true);
+    } catch (regenerateError) {
+      setError(
+        regenerateError instanceof Error
+          ? regenerateError.message
+          : "The secure link could not be replaced.",
+      );
+    } finally {
+      setRequestAction("");
+    }
   }
 
   async function logout() {
@@ -623,9 +757,49 @@ export function DashboardClient({ user }: { user: SessionUser }) {
                           Open map <ExternalLink size={16} />
                         </a>
                       )}
-                      {selected.status === "ACTIVE" && (
-                        <button className="secondary-action compact danger" onClick={() => void endRequest(selected, "COMPLETE")}>
-                          <Square size={15} /> End
+                      {selected.canManage &&
+                        OPEN_REQUEST_STATUSES.has(selected.status) && (
+                        <>
+                          <button
+                            className="secondary-action compact"
+                            disabled={Boolean(requestAction)}
+                            onClick={() => void regenerateLink(selected)}
+                            type="button"
+                          >
+                            <RefreshCw
+                              className={
+                                requestAction ===
+                                `REGENERATE:${selected.id}`
+                                  ? "is-spinning"
+                                  : undefined
+                              }
+                              size={15}
+                            />
+                            Replace link
+                          </button>
+                          <button
+                            className="secondary-action compact danger"
+                            disabled={Boolean(requestAction)}
+                            onClick={() =>
+                              void manageRequest(selected, "END")
+                            }
+                            type="button"
+                          >
+                            <Square size={15} /> End request
+                          </button>
+                        </>
+                      )}
+                      {selected.canManage &&
+                        ARCHIVABLE_REQUEST_STATUSES.has(selected.status) && (
+                        <button
+                          className="secondary-action compact"
+                          disabled={Boolean(requestAction)}
+                          onClick={() =>
+                            void manageRequest(selected, "ARCHIVE")
+                          }
+                          type="button"
+                        >
+                          <Archive size={15} /> Archive
                         </button>
                       )}
                     </div>
@@ -960,12 +1134,21 @@ export function DashboardClient({ user }: { user: SessionUser }) {
               <input readOnly value={createdLink} />
               <button onClick={copyLink}>{copied ? <Check size={18} /> : <Copy size={18} />}{copied ? "Copied" : "Copy"}</button>
             </label>
-            <TrackingShareCard url={createdLink} />
+            <TrackingShareCard
+              onShared={() => {
+                if (createdRequestId) void markLinkSent(createdRequestId);
+              }}
+              url={createdLink}
+            />
             <div className="share-guidance">
               <Clipboard size={18} />
               <span>Paste it into SMS, WhatsApp, email, or your dispatch message.</span>
             </div>
-            <button className="primary-action full" onClick={() => { setCreatedLink(""); setShowCreate(false); }}>
+            <button className="primary-action full" onClick={() => {
+              setCreatedLink("");
+              setCreatedRequestId("");
+              setShowCreate(false);
+            }}>
               View dispatch <ChevronRight size={18} />
             </button>
           </section>

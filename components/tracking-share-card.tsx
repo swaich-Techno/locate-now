@@ -5,10 +5,12 @@ import { Download, Share2 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 
 type TrackingShareCardProps = {
+  onShared?: () => void;
   url: string;
 };
 
 export function TrackingShareCard({
+  onShared,
   url,
 }: TrackingShareCardProps) {
   const qrContainer = useRef<HTMLDivElement>(null);
@@ -24,6 +26,7 @@ export function TrackingShareCard({
           url,
         });
         setStatus("Share complete.");
+        onShared?.();
         return;
       } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError") {
@@ -35,6 +38,7 @@ export function TrackingShareCard({
     try {
       await navigator.clipboard.writeText(url);
       setStatus("Sharing is unavailable here, so the link was copied.");
+      onShared?.();
     } catch {
       setStatus("Could not open sharing. Copy the link above instead.");
     }
@@ -58,6 +62,7 @@ export function TrackingShareCard({
     anchor.remove();
     window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
     setStatus("QR code downloaded.");
+    onShared?.();
   }
 
   return (

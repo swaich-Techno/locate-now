@@ -278,6 +278,10 @@ export interface TrackingRequestRecord {
   isTest: boolean;
   publicId: string;
   accessTokenHash: string;
+  replacedAccessTokenHashes: string[];
+  tokenVersion: number;
+  tokenRegeneratedAt?: Date | null;
+  tokenRegeneratedById?: Types.ObjectId | null;
   title: string;
   driverName: string;
   driverPhone?: string | null;
@@ -295,7 +299,10 @@ export interface TrackingRequestRecord {
   recipientStoppedAt?: Date | null;
   recipientSharingResumedAt?: Date | null;
   endedAt?: Date | null;
+  endedById?: Types.ObjectId | null;
   cancelledById?: Types.ObjectId | null;
+  archivedAt?: Date | null;
+  archivedById?: Types.ObjectId | null;
   pingCount: number;
   notes?: string | null;
   createdAt: Date;
@@ -347,6 +354,19 @@ const trackingRequestSchema = new Schema<TrackingRequestRecord>(
       maxlength: 80,
     },
     accessTokenHash: { type: String, required: true, select: false },
+    replacedAccessTokenHashes: {
+      type: [String],
+      required: true,
+      select: false,
+      default: [],
+    },
+    tokenVersion: { type: Number, required: true, min: 1, default: 1 },
+    tokenRegeneratedAt: { type: Date, default: null },
+    tokenRegeneratedById: {
+      type: objectId,
+      ref: "User",
+      default: null,
+    },
     title: { type: String, required: true, trim: true, maxlength: 140 },
     driverName: { type: String, required: true, trim: true, maxlength: 100 },
     driverPhone: { type: String, trim: true, maxlength: 32, default: null },
@@ -373,7 +393,10 @@ const trackingRequestSchema = new Schema<TrackingRequestRecord>(
     recipientStoppedAt: { type: Date, default: null },
     recipientSharingResumedAt: { type: Date, default: null },
     endedAt: { type: Date, default: null },
+    endedById: { type: objectId, ref: "User", default: null },
     cancelledById: { type: objectId, ref: "User", default: null },
+    archivedAt: { type: Date, default: null },
+    archivedById: { type: objectId, ref: "User", default: null },
     pingCount: { type: Number, required: true, min: 0, default: 0 },
     notes: { type: String, trim: true, maxlength: 1_000, default: null },
   },
@@ -383,6 +406,10 @@ trackingRequestSchema.index({ publicId: 1 }, { unique: true });
 trackingRequestSchema.index(
   { accessTokenHash: 1 },
   { unique: true, name: "unique_tracking_access_token" },
+);
+trackingRequestSchema.index(
+  { replacedAccessTokenHashes: 1 },
+  { name: "replaced_tracking_access_tokens" },
 );
 trackingRequestSchema.index({ companyId: 1, status: 1, updatedAt: -1 });
 trackingRequestSchema.index({ companyId: 1, createdById: 1, createdAt: -1 });
