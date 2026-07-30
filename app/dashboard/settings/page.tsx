@@ -17,7 +17,10 @@ import {
   UserRoundCog,
 } from "lucide-react";
 import { WorkspaceFrame } from "@/components/workspace-frame";
-import { getActiveSession } from "@/lib/auth";
+import {
+  getActiveSession,
+  getCompanyVerificationStatus,
+} from "@/lib/auth";
 import { getBillingSummary } from "@/lib/billing/service";
 import { dbConnect } from "@/lib/db";
 import {
@@ -41,6 +44,14 @@ function readableRole(role: string) {
   return role;
 }
 
+function readableVerificationStatus(status: string | null) {
+  if (!status) return "Not started";
+  return status
+    .replaceAll("_", " ")
+    .toLowerCase()
+    .replace(/(^|\s)\S/g, (value) => value.toUpperCase());
+}
+
 type SettingsPageProps = {
   searchParams: Promise<{
     oauth?: string | string[];
@@ -60,8 +71,13 @@ export default async function SettingsPage({
   if (!session) redirect("/login");
   if (session.role === "SUPER_ADMIN") redirect("/admin/billing");
 
+  const verificationStatus = session.companyId
+    ? await getCompanyVerificationStatus(session.companyId)
+    : null;
+  const isVerified = verificationStatus === "VERIFIED";
+
   let billing: Awaited<ReturnType<typeof getBillingSummary>> | null = null;
-  if (session.companyId) {
+  if (session.companyId && isVerified) {
     try {
       billing = await getBillingSummary(session.companyId);
     } catch {
@@ -96,7 +112,11 @@ export default async function SettingsPage({
   }
 
   return (
-    <WorkspaceFrame active="settings" user={session}>
+    <WorkspaceFrame
+      active="settings"
+      user={session}
+      verificationStatus={verificationStatus}
+    >
       <section className="workspace workspace-page">
         <div className="workspace-heading">
           <div>
@@ -109,23 +129,52 @@ export default async function SettingsPage({
           </div>
         </div>
 
-        <div className="wp-readiness-strip">
+        <div
+          className={`wp-readiness-strip ${
+            isVerified ? "" : "is-verification-required"
+          }`}
+        >
           <span>
             <BadgeCheck aria-hidden="true" size={22} />
           </span>
           <div>
-            <strong>Core security controls are active</strong>
+            <strong>
+              {isVerified
+                ? "Core security controls are active"
+                : "Business approval is required"}
+            </strong>
             <p>
-              Authenticated sessions, same-origin write protection, consent
-              checkpoints, and expiring tracking links are enforced by the
-              application.
+              {isVerified
+                ? "Authenticated sessions, same-origin write protection, consent checkpoints, and expiring tracking links are enforced by the application."
+                : "Account and security settings remain available. Tracking, team, branch, billing, export, and add-on operations unlock only after verification."}
             </p>
           </div>
           <span className="wp-readiness-status">
             <i aria-hidden="true" />
-            Ready
+            {isVerified
+              ? "Ready"
+              : readableVerificationStatus(verificationStatus)}
           </span>
         </div>
+
+        {!isVerified && (
+          <div className="wp-oauth-notice" role="status">
+            <BadgeCheck aria-hidden="true" size={19} />
+            <div>
+              <strong>Complete business verification</strong>
+              <p>
+                Review the submitted company details, respond to any
+                information request, or check the administrator decision.
+              </p>
+            </div>
+            <Link
+              className="primary-action compact"
+              href="/dashboard/verification"
+            >
+              Review verification
+            </Link>
+          </div>
+        )}
 
         {(oauthError || oauthLinked) && (
           <div

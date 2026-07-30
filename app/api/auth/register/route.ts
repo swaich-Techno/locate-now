@@ -336,7 +336,7 @@ export async function POST(request: Request) {
         },
         installationRecoveryId: trustedDevice.recoveryId,
         trialStarted: false,
-        redirectTo: "/dashboard/settings?verification=draft",
+        redirectTo: "/dashboard/verification",
       },
       201,
     );

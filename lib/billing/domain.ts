@@ -1,5 +1,6 @@
 export type BillingPeriod = "TRIAL" | "MONTHLY" | "ANNUAL" | "MANUAL";
 export type SubscriptionStatus =
+  | "PENDING_PAYMENT"
   | "TRIALING"
   | "ACTIVE"
   | "PAST_DUE"

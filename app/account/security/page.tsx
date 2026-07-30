@@ -5,7 +5,10 @@ import { ArrowLeft, LockKeyhole, ShieldCheck } from "lucide-react";
 import { Brand } from "@/components/brand";
 import { TwoFactorSettings } from "@/components/two-factor-settings";
 import { WorkspaceFrame } from "@/components/workspace-frame";
-import { getActiveSession } from "@/lib/auth";
+import {
+  getActiveSession,
+  getCompanyVerificationStatus,
+} from "@/lib/auth";
 import "./security.css";
 
 export const metadata: Metadata = {
@@ -19,6 +22,9 @@ export const dynamic = "force-dynamic";
 export default async function AccountSecurityPage() {
   const session = await getActiveSession();
   if (!session) redirect("/login?next=%2Faccount%2Fsecurity");
+  const verificationStatus = session.companyId
+    ? await getCompanyVerificationStatus(session.companyId)
+    : null;
 
   const content = (
     <section className="security-page" aria-labelledby="security-page-title">
@@ -68,7 +74,11 @@ export default async function AccountSecurityPage() {
   }
 
   return (
-    <WorkspaceFrame active="settings" user={session}>
+    <WorkspaceFrame
+      active="settings"
+      user={session}
+      verificationStatus={verificationStatus}
+    >
       {content}
     </WorkspaceFrame>
   );

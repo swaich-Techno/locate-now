@@ -460,6 +460,22 @@
   white-space: nowrap;
 }
 
+.wp-readiness-strip.is-verification-required {
+  border-left-color: var(--warning);
+}
+
+.wp-readiness-strip.is-verification-required > span:first-child {
+  color: var(--warning);
+  background: var(--warning-soft);
+  border-color: #fde68a;
+}
+
+.wp-readiness-strip.is-verification-required .wp-readiness-status {
+  color: var(--warning);
+  background: var(--warning-soft);
+  border-color: #fde68a;
+}
+
 .wp-status-badge i,
 .wp-readiness-status i {
   width: 6px;

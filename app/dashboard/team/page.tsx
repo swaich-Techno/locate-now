@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { WorkspaceFrame } from "@/components/workspace-frame";
-import { getActiveSession } from "@/lib/auth";
+import {
+  getActiveSession,
+  getCompanyVerificationStatus,
+} from "@/lib/auth";
 import { TeamClient } from "./team-client";
 import "../../workspace-pages.css";
 
@@ -17,9 +20,20 @@ export default async function TeamPage() {
   const session = await getActiveSession();
   if (!session) redirect("/login");
   if (session.role === "SUPER_ADMIN") redirect("/admin/billing");
+  if (
+    !session.companyId ||
+    (await getCompanyVerificationStatus(session.companyId)) !==
+      "VERIFIED"
+  ) {
+    redirect("/dashboard/verification");
+  }
 
   return (
-    <WorkspaceFrame active="team" user={session}>
+    <WorkspaceFrame
+      active="team"
+      user={session}
+      verificationStatus="VERIFIED"
+    >
       <TeamClient canManage={session.role === "COMPANY_ADMIN"} />
     </WorkspaceFrame>
   );

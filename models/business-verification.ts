@@ -79,6 +79,11 @@ export interface BusinessVerificationRecord {
   verificationStatus: BusinessVerificationStatus;
   verificationRiskScore: number;
   rejectionReason?: string | null;
+  reviewMessage?: string | null;
+  applicantResponse?: string | null;
+  appealReason?: string | null;
+  appealedAt?: Date | null;
+  verificationResult?: Record<string, unknown> | null;
   internalNotes?: string | null;
   reviewedBy?: Types.ObjectId | null;
   reviewedAt?: Date | null;
@@ -327,6 +332,30 @@ const businessVerificationSchema =
         type: String,
         trim: true,
         maxlength: 1_000,
+        default: null,
+      },
+      reviewMessage: {
+        type: String,
+        trim: true,
+        maxlength: 2_000,
+        default: null,
+      },
+      applicantResponse: {
+        type: String,
+        trim: true,
+        maxlength: 2_000,
+        default: null,
+      },
+      appealReason: {
+        type: String,
+        trim: true,
+        maxlength: 2_000,
+        default: null,
+      },
+      appealedAt: { type: Date, default: null },
+      verificationResult: {
+        type: Schema.Types.Mixed,
+        select: false,
         default: null,
       },
       internalNotes: {

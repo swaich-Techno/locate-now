@@ -247,7 +247,7 @@ export async function startTrialSubscription(
 ) {
   await ensureBillingCatalog();
   const existing = await Subscription.findOne({ companyId });
-  if (existing) return existing;
+  if (existing && existing.status !== "PENDING_PAYMENT") return existing;
 
   const { company, profile } = await companyContext(companyId);
   const plan = await Plan.findOne({ code: "FREE_TRIAL", active: true });
@@ -255,43 +255,72 @@ export async function startTrialSubscription(
 
   const start = new Date();
   const end = billingPeriodEnd(start, "TRIAL", plan.trialDays || 14);
-  let subscription;
-  try {
-    subscription = await Subscription.create({
-      companyId: company._id,
-      planId: plan._id,
-      billingPeriod: "TRIAL",
-      currency: profile.assignedCurrency,
-      basePrice: 0,
-      discount: 0,
-      tax: 0,
-      finalPayableAmount: 0,
-      currentPeriodStart: start,
-      currentPeriodEnd: end,
-      trialStart: start,
-      trialEnd: end,
-      renewalDate: end,
-      status: "TRIALING",
-      provider: "MANUAL",
-      assignedRegion: profile.assignedRegion,
-      paymentStatus: "NOT_REQUIRED",
-    });
-  } catch (error) {
-    if (isDuplicateKeyError(error)) {
-      const concurrent = await Subscription.findOne({ companyId });
-      if (concurrent) return concurrent;
+  let subscription = existing;
+  if (subscription) {
+    subscription.planId = plan._id;
+    subscription.billingPeriod = "TRIAL";
+    subscription.currency = profile.assignedCurrency;
+    subscription.basePrice = 0;
+    subscription.discount = 0;
+    subscription.tax = 0;
+    subscription.finalPayableAmount = 0;
+    subscription.currentPeriodStart = start;
+    subscription.currentPeriodEnd = end;
+    subscription.trialStart = start;
+    subscription.trialEnd = end;
+    subscription.renewalDate = end;
+    subscription.status = "TRIALING";
+    subscription.provider = "MANUAL";
+    subscription.assignedRegion = profile.assignedRegion;
+    subscription.paymentStatus = "NOT_REQUIRED";
+    await subscription.save();
+  } else {
+    try {
+      subscription = await Subscription.create({
+        companyId: company._id,
+        planId: plan._id,
+        billingPeriod: "TRIAL",
+        currency: profile.assignedCurrency,
+        basePrice: 0,
+        discount: 0,
+        tax: 0,
+        finalPayableAmount: 0,
+        currentPeriodStart: start,
+        currentPeriodEnd: end,
+        trialStart: start,
+        trialEnd: end,
+        renewalDate: end,
+        status: "TRIALING",
+        provider: "MANUAL",
+        assignedRegion: profile.assignedRegion,
+        paymentStatus: "NOT_REQUIRED",
+      });
+    } catch (error) {
+      if (isDuplicateKeyError(error)) {
+        const concurrent = await Subscription.findOne({ companyId });
+        if (concurrent) return concurrent;
+      }
+      throw error;
     }
-    throw error;
   }
 
-  await SubscriptionUsage.create({
-    companyId: company._id,
-    subscriptionId: subscription._id,
-    billingCycleStart: start,
-    billingCycleEnd: end,
-    includedRequests: plan.limits.monthlyRequests,
-    requestsUsed: 0,
-  });
+  await SubscriptionUsage.findOneAndUpdate(
+    {
+      subscriptionId: subscription._id,
+      billingCycleStart: start,
+    },
+    {
+      $setOnInsert: {
+        companyId: company._id,
+        subscriptionId: subscription._id,
+        billingCycleStart: start,
+        billingCycleEnd: end,
+        includedRequests: plan.limits.monthlyRequests,
+        requestsUsed: 0,
+      },
+    },
+    { upsert: true, new: true, setDefaultsOnInsert: true },
+  );
   company.dataRetentionDays = plan.limits.retentionDays;
   await company.save();
   await notifyCompany(
@@ -928,8 +957,12 @@ export async function createCheckout(input: {
       "Paid plans are currently available only in India, Canada, and the United States.",
     );
   }
-  const { subscription, plan: currentPlan } =
-    await subscriptionWithPlan(input.companyId);
+  let subscription = await Subscription.findOne({
+    companyId: input.companyId,
+  });
+  const currentPlan = subscription
+    ? await Plan.findById(subscription.planId)
+    : null;
   const plan = await Plan.findOne({ _id: input.planId, active: true });
   if (!plan) {
     throw new BillingError(
@@ -945,10 +978,13 @@ export async function createCheckout(input: {
       "Enterprise plans require Locate Now platform-admin approval.",
     );
   }
-  if (
-    subscription.status !== "TRIALING" &&
-    plan.sortOrder < currentPlan.sortOrder
-  ) {
+  const hasCurrentPlanAccess = Boolean(
+    subscription &&
+      currentPlan &&
+      subscription.status !== "PENDING_PAYMENT" &&
+      subscriptionHasAccess(subscription),
+  );
+  if (hasCurrentPlanAccess && plan.sortOrder < currentPlan!.sortOrder) {
     throw new BillingError(
       409,
       "USE_DOWNGRADE_FLOW",
@@ -974,8 +1010,7 @@ export async function createCheckout(input: {
       ? price.annualAmount
       : price.monthlyAmount;
   const upgrading =
-    plan.sortOrder > currentPlan.sortOrder &&
-    subscription.status !== "TRIALING";
+    hasCurrentPlanAccess && plan.sortOrder > currentPlan!.sortOrder;
   const subtotal = upgrading
     ? proratedUpgradeAmount({
         currentAmount: subscription.basePrice,
@@ -1005,6 +1040,47 @@ export async function createCheckout(input: {
   const provider = defaultProviderForRegion(
     profile.assignedRegion,
   ) as PaymentProviderName;
+
+  if (!subscription) {
+    const pendingStart = new Date();
+    try {
+      subscription = await Subscription.create({
+        companyId: company._id,
+        planId: plan._id,
+        billingPeriod: input.billingPeriod,
+        currency: price.currency,
+        basePrice: fullPrice,
+        discount,
+        tax: 0,
+        finalPayableAmount: amount,
+        currentPeriodStart: pendingStart,
+        currentPeriodEnd: billingPeriodEnd(
+          pendingStart,
+          input.billingPeriod,
+        ),
+        status: "PENDING_PAYMENT",
+        provider,
+        assignedRegion: profile.assignedRegion,
+        paymentStatus: "PENDING",
+      });
+    } catch (error) {
+      if (!isDuplicateKeyError(error)) throw error;
+      const concurrent = await Subscription.findOne({
+        companyId: input.companyId,
+      });
+      if (
+        !concurrent ||
+        !["PENDING_PAYMENT", "TRIALING"].includes(concurrent.status)
+      ) {
+        throw new BillingError(
+          409,
+          "SUBSCRIPTION_CHANGED",
+          "The subscription changed while checkout was starting. Review billing and try again.",
+        );
+      }
+      subscription = concurrent;
+    }
+  }
 
   if (provider !== "TEST" && (upgrading || discount > 0)) {
     throw new BillingError(

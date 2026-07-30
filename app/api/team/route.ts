@@ -1,6 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { hashPassword, requireCompanySession } from "@/lib/auth";
+import {
+  hashPassword,
+  requireVerifiedCompanySession,
+} from "@/lib/auth";
 import { canAddUser } from "@/lib/billing/service";
 import { dbConnect } from "@/lib/db";
 import {
@@ -32,7 +35,9 @@ function temporaryPassword(): string {
 
 export async function GET(request: Request) {
   try {
-    const session = await requireCompanySession(request, ["COMPANY_ADMIN"]);
+    const session = await requireVerifiedCompanySession(request, [
+      "COMPANY_ADMIN",
+    ]);
     await dbConnect();
 
     const users = await User.find({
@@ -67,7 +72,9 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
-    const session = await requireCompanySession(request, ["COMPANY_ADMIN"]);
+    const session = await requireVerifiedCompanySession(request, [
+      "COMPANY_ADMIN",
+    ]);
     const ipAddress = getClientIp(request);
     assertRateLimit(`create-dispatcher:${session.companyId}:${ipAddress}`, {
       limit: 20,
@@ -182,4 +189,3 @@ export async function POST(request: Request) {
     return handleRouteError(error);
   }
 }
-

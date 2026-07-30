@@ -1,0 +1,378 @@
+.verification-page {
+  padding-bottom: 44px;
+}
+
+.verification-status-card,
+.verification-card,
+.verification-form-card,
+.verification-appeal-card,
+.verification-unlock-card {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow-sm);
+}
+
+.verification-status-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 20px;
+  border-left: 4px solid var(--primary);
+}
+
+.verification-status-card.is-success {
+  border-left-color: var(--success);
+}
+
+.verification-status-card.is-warning {
+  border-left-color: var(--warning);
+}
+
+.verification-status-card.is-danger {
+  border-left-color: var(--danger);
+}
+
+.verification-status-icon,
+.verification-card-heading > span:first-child,
+.verification-unlock-card > span:first-child {
+  width: 46px;
+  height: 46px;
+  display: grid;
+  flex: 0 0 46px;
+  place-items: center;
+  color: var(--primary);
+  background: var(--primary-pale);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+}
+
+.verification-status-card.is-success .verification-status-icon {
+  color: var(--success);
+  background: var(--success-soft);
+}
+
+.verification-status-card.is-warning .verification-status-icon {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.verification-status-card.is-danger .verification-status-icon {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.verification-status-card h2,
+.verification-card h2,
+.verification-form-card h2,
+.verification-appeal-card h2,
+.verification-unlock-card h2 {
+  margin: 0 0 5px;
+  color: var(--ink-strong);
+  font-size: 1.08rem;
+  letter-spacing: -0.025em;
+}
+
+.verification-status-card p:last-child,
+.verification-card-heading p:last-child,
+.verification-appeal-card p,
+.verification-unlock-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.55;
+}
+
+.verification-state-pill {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  color: var(--ink);
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.verification-state-pill i {
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+  border-radius: 999px;
+}
+
+.verification-message,
+.verification-readonly-note {
+  min-height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  border: 1px solid;
+  border-radius: 10px;
+  font-size: 0.74rem;
+  font-weight: 650;
+}
+
+.verification-message.is-success {
+  color: #166534;
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+
+.verification-message.is-error {
+  color: #991b1b;
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.verification-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(250px, 0.65fr);
+  gap: 14px;
+}
+
+.verification-card,
+.verification-form-card,
+.verification-appeal-card {
+  padding: 20px;
+}
+
+.verification-card-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.verification-definition-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 20px;
+  margin: 0;
+}
+
+.verification-definition-list > div {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  padding: 11px 0;
+  border-top: 1px solid var(--line);
+}
+
+.verification-definition-list dt {
+  color: var(--faint);
+  font-size: 0.62rem;
+  font-weight: 750;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.verification-definition-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--ink-strong);
+  font-size: 0.76rem;
+  font-weight: 650;
+  line-height: 1.5;
+}
+
+.verification-mono {
+  font-variant-numeric: tabular-nums;
+}
+
+.verification-document-count {
+  display: block;
+  color: var(--ink-strong);
+  font-size: 2.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.verification-card > p {
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.verification-document-list {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.verification-document-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  color: var(--primary);
+  background: var(--primary-pale);
+  border-radius: 9px;
+}
+
+.verification-document-list span {
+  display: grid;
+}
+
+.verification-document-list strong {
+  color: var(--ink);
+  font-size: 0.7rem;
+}
+
+.verification-document-list small,
+.verification-helper {
+  color: var(--muted);
+  font-size: 0.64rem;
+  line-height: 1.5;
+}
+
+.verification-form-card {
+  display: grid;
+  gap: 18px;
+}
+
+.verification-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.verification-form-grid label,
+.verification-appeal-card label {
+  min-width: 0;
+  display: grid;
+  gap: 7px;
+  color: var(--ink);
+  font-size: 0.7rem;
+  font-weight: 750;
+}
+
+.verification-form-grid label.is-wide {
+  grid-column: 1 / -1;
+}
+
+.verification-form-grid input,
+.verification-form-grid textarea,
+.verification-appeal-card textarea {
+  width: 100%;
+  min-height: 46px;
+  padding: 11px 12px;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  outline: 0;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 500;
+  transition:
+    border-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.verification-form-grid textarea,
+.verification-appeal-card textarea {
+  min-height: 112px;
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.verification-form-grid input:focus-visible,
+.verification-form-grid textarea:focus-visible,
+.verification-appeal-card textarea:focus-visible {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.14);
+}
+
+.verification-form-grid small {
+  color: var(--muted);
+  font-size: 0.62rem;
+  font-weight: 500;
+}
+
+.verification-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.verification-appeal-card {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.8fr) minmax(0, 1.2fr) auto;
+  align-items: end;
+  gap: 18px;
+  border-left: 4px solid var(--danger);
+}
+
+.verification-unlock-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 20px;
+  border-left: 4px solid var(--success);
+}
+
+.verification-unlock-card > span:first-child {
+  color: var(--success);
+  background: var(--success-soft);
+}
+
+.verification-readonly-note {
+  color: #075985;
+  background: #f0f9ff;
+  border-color: #bae6fd;
+}
+
+@media (max-width: 900px) {
+  .verification-grid,
+  .verification-appeal-card {
+    grid-template-columns: 1fr;
+  }
+
+  .verification-appeal-card {
+    align-items: stretch;
+  }
+}
+
+@media (max-width: 640px) {
+  .verification-status-card,
+  .verification-unlock-card {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .verification-state-pill,
+  .verification-unlock-card > button {
+    grid-column: 1 / -1;
+    justify-self: stretch;
+    justify-content: center;
+  }
+
+  .verification-definition-list,
+  .verification-form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .verification-form-actions {
+    display: grid;
+  }
+
+  .verification-form-actions button {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .verification-form-grid input,
+  .verification-form-grid textarea,
+  .verification-appeal-card textarea {
+    transition: none;
+  }
+}

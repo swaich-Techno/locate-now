@@ -30,6 +30,7 @@ export const BILLING_CURRENCIES = [
 ] as const;
 
 export const SUBSCRIPTION_STATUSES = [
+  "PENDING_PAYMENT",
   "TRIALING",
   "ACTIVE",
   "PAST_DUE",

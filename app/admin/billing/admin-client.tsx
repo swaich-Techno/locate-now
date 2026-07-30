@@ -231,6 +231,7 @@ type BillingRegion =
   | "OTHER";
 
 const SUBSCRIPTION_STATUSES = [
+  "PENDING_PAYMENT",
   "TRIALING",
   "ACTIVE",
   "PAST_DUE",
@@ -2377,6 +2378,10 @@ export function AdminBillingClient({
           <a href="#test-tracking" onClick={closeMobileNav}>
             <MapPin size={18} aria-hidden="true" />
             Test tracking
+          </a>
+          <a href="/admin/verifications" onClick={closeMobileNav}>
+            <ClipboardList size={18} aria-hidden="true" />
+            Business verification
           </a>
           <a href="/account/security" onClick={closeMobileNav}>
             <ShieldCheck size={18} aria-hidden="true" />

@@ -2,8 +2,8 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import {
-  requireCompanySession,
   requireSession,
+  requireVerifiedCompanySession,
   type AuthContext,
 } from "@/lib/auth";
 import { isValidCountryCode } from "@/lib/countries";
@@ -342,11 +342,15 @@ export async function handleBillingGet(
   path: string,
 ) {
   if (path === "summary") {
-    const auth = await requireCompanySession(request, ["COMPANY_ADMIN"]);
+    const auth = await requireVerifiedCompanySession(request, [
+      "COMPANY_ADMIN",
+    ]);
     return jsonSuccess(await getBillingSummary(auth.companyId));
   }
   if (/^invoices\/[a-f\d]{24}$/i.test(path)) {
-    const auth = await requireCompanySession(request, ["COMPANY_ADMIN"]);
+    const auth = await requireVerifiedCompanySession(request, [
+      "COMPANY_ADMIN",
+    ]);
     return jsonSuccess(
       await getInvoiceForCompany(
         path.split("/")[1]!,
@@ -399,7 +403,7 @@ export async function handleBillingPost(
   assertSameOrigin(request);
 
   if (path === "trial/start") {
-    await requireCompanySession(request, ["COMPANY_ADMIN"]);
+    await requireVerifiedCompanySession(request, ["COMPANY_ADMIN"]);
     throw new BillingError(
       409,
       "TRIAL_ELIGIBILITY_REQUIRED",
@@ -407,7 +411,9 @@ export async function handleBillingPost(
     );
   }
   if (path === "coupons/validate") {
-    const auth = await requireCompanySession(request, ["COMPANY_ADMIN"]);
+    const auth = await requireVerifiedCompanySession(request, [
+      "COMPANY_ADMIN",
+    ]);
     const input = await readJson(request, couponValidationSchema);
     const summary = await getBillingSummary(auth.companyId);
     const plan = summary.plans.find(
@@ -439,7 +445,9 @@ export async function handleBillingPost(
     });
   }
   if (path === "checkout") {
-    const auth = await requireCompanySession(request, ["COMPANY_ADMIN"]);
+    const auth = await requireVerifiedCompanySession(request, [
+      "COMPANY_ADMIN",
+    ]);
     const input = await readJson(request, checkoutSchema);
     const result = await createCheckout({
       companyId: auth.companyId,
@@ -479,7 +487,9 @@ export async function handleBillingPost(
     );
   }
   if (path === "test-payments/complete") {
-    const auth = await requireCompanySession(request, ["COMPANY_ADMIN"]);
+    const auth = await requireVerifiedCompanySession(request, [
+      "COMPANY_ADMIN",
+    ]);
     if (process.env.BILLING_TEST_MODE === "false") {
       throw new HttpError(
         404,
@@ -509,7 +519,9 @@ export async function handleBillingPost(
     });
   }
   if (path === "downgrade") {
-    const auth = await requireCompanySession(request, ["COMPANY_ADMIN"]);
+    const auth = await requireVerifiedCompanySession(request, [
+      "COMPANY_ADMIN",
+    ]);
     const input = await readJson(request, downgradeSchema);
     return jsonSuccess(
       await scheduleDowngrade({
@@ -520,7 +532,9 @@ export async function handleBillingPost(
     );
   }
   if (path === "cancel") {
-    const auth = await requireCompanySession(request, ["COMPANY_ADMIN"]);
+    const auth = await requireVerifiedCompanySession(request, [
+      "COMPANY_ADMIN",
+    ]);
     const input = await readJson(request, cancellationSchema);
     return jsonSuccess(
       await cancelSubscription({
@@ -532,13 +546,17 @@ export async function handleBillingPost(
     );
   }
   if (path === "reactivate") {
-    const auth = await requireCompanySession(request, ["COMPANY_ADMIN"]);
+    const auth = await requireVerifiedCompanySession(request, [
+      "COMPANY_ADMIN",
+    ]);
     return jsonSuccess(
       await reactivateSubscription(auth.companyId, auth.id),
     );
   }
   if (path === "add-ons/checkout") {
-    const auth = await requireCompanySession(request, ["COMPANY_ADMIN"]);
+    const auth = await requireVerifiedCompanySession(request, [
+      "COMPANY_ADMIN",
+    ]);
     const input = await readJson(request, addOnCheckoutSchema);
     const result = await createAddOnCheckout({
       companyId: auth.companyId,
@@ -559,7 +577,9 @@ export async function handleBillingPost(
     );
   }
   if (path === "overage-approval") {
-    const auth = await requireCompanySession(request, ["COMPANY_ADMIN"]);
+    const auth = await requireVerifiedCompanySession(request, [
+      "COMPANY_ADMIN",
+    ]);
     const input = await readJson(request, overageApprovalSchema);
     const subscription = await setOverageApproval(
       auth.companyId,

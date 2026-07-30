@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { requireCompanySession } from "@/lib/auth";
+import { requireVerifiedCompanySession } from "@/lib/auth";
 import { hasFeature } from "@/lib/billing/service";
 import { dbConnect } from "@/lib/db";
 import {
@@ -49,7 +49,7 @@ function csvCell(value: unknown): string {
 
 export async function GET(request: Request) {
   try {
-    const session = await requireCompanySession(request);
+    const session = await requireVerifiedCompanySession(request);
     await dbConnect();
 
     if (!(await hasFeature(session.companyId, "csv_export"))) {

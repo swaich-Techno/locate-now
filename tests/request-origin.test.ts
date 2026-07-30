@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { assertSameOrigin, HttpError } from "../lib/http";
+import { assertSameOrigin } from "../lib/http";
 
 const ORIGINAL_APP_URL = process.env.NEXT_PUBLIC_APP_URL;
 
@@ -56,7 +56,7 @@ describe("request-origin validation", () => {
 
   it("rejects a mutation with no Origin or Referer", () => {
     expect(() => assertSameOrigin(postRequest())).toThrowError(
-      expect.objectContaining<HttpError>({
+      expect.objectContaining({
         code: "MISSING_REQUEST_ORIGIN",
         status: 403,
       }),
@@ -71,7 +71,7 @@ describe("request-origin validation", () => {
       expect(() =>
         assertSameOrigin(postRequest({ origin })),
       ).toThrowError(
-        expect.objectContaining<HttpError>({
+        expect.objectContaining({
           code: "CROSS_ORIGIN_REQUEST",
           status: 403,
         }),

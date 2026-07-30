@@ -2,7 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, FileText, LocateFixed, ShieldCheck } from "lucide-react";
-import { getActiveSession } from "@/lib/auth";
+import {
+  getActiveSession,
+  getCompanyVerificationStatus,
+} from "@/lib/auth";
 import { getInvoiceForCompany } from "@/lib/billing/service";
 import { PrintButton } from "@/components/print-button";
 import "../../invoice.css";
@@ -47,6 +50,12 @@ export default async function InvoicePage({
   const session = await getActiveSession();
   if (!session) redirect("/login");
   if (!session.companyId || session.role !== "COMPANY_ADMIN") redirect("/dashboard");
+  if (
+    (await getCompanyVerificationStatus(session.companyId)) !==
+    "VERIFIED"
+  ) {
+    redirect("/dashboard/verification");
+  }
   const { id } = await params;
 
   let record: Record<string, unknown> & { items: InvoiceItem[] };

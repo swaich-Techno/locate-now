@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { requireCompanySession } from "@/lib/auth";
+import { requireVerifiedCompanySession } from "@/lib/auth";
 import { canAddBranch } from "@/lib/billing/service";
 import { dbConnect } from "@/lib/db";
 import {
@@ -36,7 +36,7 @@ const createBranchSchema = z
 
 export async function GET(request: Request) {
   try {
-    const session = await requireCompanySession(request);
+    const session = await requireVerifiedCompanySession(request);
     await dbConnect();
 
     const branches = await Branch.find({ companyId: session.companyId })
@@ -62,7 +62,9 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
-    const session = await requireCompanySession(request, ["COMPANY_ADMIN"]);
+    const session = await requireVerifiedCompanySession(request, [
+      "COMPANY_ADMIN",
+    ]);
     const ipAddress = getClientIp(request);
     assertRateLimit(`create-branch:${session.companyId}:${ipAddress}`, {
       limit: 30,
@@ -143,4 +145,3 @@ export async function POST(request: Request) {
     return handleRouteError(error);
   }
 }
-

@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { getActiveSession } from "@/lib/auth";
+import {
+  getActiveSession,
+  getCompanyVerificationStatus,
+} from "@/lib/auth";
 import { DashboardClient } from "./dashboard-client";
 
 export const metadata: Metadata = {
@@ -15,5 +18,12 @@ export default async function DashboardPage() {
   const session = await getActiveSession();
   if (!session) redirect("/login");
   if (session.role === "SUPER_ADMIN") redirect("/admin/billing");
+  if (
+    !session.companyId ||
+    (await getCompanyVerificationStatus(session.companyId)) !==
+      "VERIFIED"
+  ) {
+    redirect("/dashboard/verification");
+  }
   return <DashboardClient user={session} />;
 }

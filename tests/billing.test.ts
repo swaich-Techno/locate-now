@@ -111,6 +111,16 @@ describe("Locate Now subscription and billing model", () => {
     ).toBe("EXPIRED");
   });
 
+  it("keeps direct paid checkout non-entitled until payment completes", () => {
+    const lifecycle = {
+      status: "PENDING_PAYMENT" as const,
+      currentPeriodEnd: addDays(now, 30),
+    };
+
+    expect(subscriptionHasAccess(lifecycle, now)).toBe(false);
+    expect(lifecycleStatus(lifecycle, now)).toBe("PENDING_PAYMENT");
+  });
+
   it("4. provides a monthly allowance window inside an annual term", () => {
     const start = new Date("2026-01-31T00:00:00.000Z");
     const end = new Date("2027-01-31T00:00:00.000Z");
