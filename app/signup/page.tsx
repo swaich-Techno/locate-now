@@ -12,9 +12,9 @@ import { AuthForm } from "@/components/auth-form";
 import { Brand } from "@/components/brand";
 
 export const metadata: Metadata = {
-  title: "Start free | Locate Now",
+  title: "Business verification | Locate Now",
   description:
-    "Create your Locate Now workspace and start sharing live location securely.",
+    "Create a Locate Now workspace for a verified trucking, fleet, repair, roadside, or towing business.",
 };
 
 const includedFeatures = [
@@ -51,13 +51,13 @@ export default function SignupPage() {
         </div>
 
         <div className="auth-story-content">
-          <p className="auth-kicker">Everything you need to start</p>
+          <p className="auth-kicker">Verified commercial operations</p>
           <h1 id="signup-story-title">
             Live location without the usual friction.
           </h1>
           <p>
-            Build your workspace in less than a minute. Your team can start
-            sharing from any modern phone browser.
+            Create your business workspace, submit verification, and then
+            activate eligible location-request access.
           </p>
 
           <div className="auth-feature-list">
@@ -74,18 +74,18 @@ export default function SignupPage() {
             ))}
           </div>
 
-          <ul className="auth-trial-points" aria-label="Free trial details">
+          <ul className="auth-trial-points" aria-label="Verification details">
             <li>
               <Check aria-hidden="true" size={16} />
-              14-day trial
+              Business review required
             </li>
             <li>
               <Check aria-hidden="true" size={16} />
-              No credit card
+              Consent-based location requests
             </li>
             <li>
               <Check aria-hidden="true" size={16} />
-              Setup in minutes
+              Trucking-industry businesses only
             </li>
           </ul>
         </div>
@@ -103,10 +103,11 @@ export default function SignupPage() {
           <Brand />
         </div>
         <div className="auth-card">
-          <p className="ln-section-label">Start your free trial</p>
-          <h2 id="signup-title">Create your Locate Now workspace</h2>
+          <p className="ln-section-label">Business verification</p>
+          <h2 id="signup-title">Create your company workspace</h2>
           <p className="auth-intro">
-            No credit card required. You can invite your team after setup.
+            Verification is required before trial activation, tracking links,
+            team invitations, or billing.
           </p>
           <AuthForm mode="signup" />
         </div>

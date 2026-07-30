@@ -17,11 +17,19 @@ import {
   getCountryName,
   getLaunchMarket,
 } from "@/lib/countries";
+import {
+  BUSINESS_TYPES,
+  BUSINESS_TYPE_LABELS,
+  isMotorCarrierBusiness,
+  type BusinessType,
+} from "@/lib/business/types";
 
 type AuthMode = "login" | "signup";
 
 type ApiErrorPayload = {
   data?: {
+    installationRecoveryId?: string;
+    recoveryId?: string;
     redirectTo?: string;
     requiresTwoFactor?: boolean;
   };
@@ -46,8 +54,71 @@ const otherCountryOptions = COUNTRY_OPTIONS_LAUNCH_FIRST.filter(
   ({ code }) => !getLaunchMarket(code),
 );
 
+const INSTALLATION_RECOVERY_KEY =
+  "locate-now-installation-recovery";
+
+function limitedDeviceSignals() {
+  let screenSizeBucket:
+    | "SMALL"
+    | "MEDIUM"
+    | "LARGE"
+    | "XLARGE"
+    | "UNKNOWN" = "UNKNOWN";
+  if (typeof window !== "undefined") {
+    if (window.screen.width < 640) screenSizeBucket = "SMALL";
+    else if (window.screen.width < 1_024) screenSizeBucket = "MEDIUM";
+    else if (window.screen.width < 1_440) screenSizeBucket = "LARGE";
+    else screenSizeBucket = "XLARGE";
+  }
+  return {
+    timezone:
+      Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+    locale:
+      (typeof navigator !== "undefined" && navigator.language) ||
+      "und",
+    screenSizeBucket,
+  };
+}
+
 function getErrorMessage(payload: ApiErrorPayload | null, fallback: string) {
   return payload?.error?.message ?? payload?.message ?? fallback;
+}
+
+async function ensureTrustedInstallation() {
+  let recoveryId = "";
+  try {
+    recoveryId =
+      window.localStorage.getItem(INSTALLATION_RECOVERY_KEY) ?? "";
+  } catch {
+    // The HTTP-only cookie remains the primary device binding.
+  }
+  const signals = limitedDeviceSignals();
+  const response = await fetch("/api/device/installation", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      recoveryId: recoveryId || undefined,
+      signals,
+    }),
+  });
+  const result = (await response
+    .json()
+    .catch(() => null)) as ApiErrorPayload | null;
+  if (!response.ok || !result?.data?.recoveryId) {
+    throw new Error(
+      getErrorMessage(
+        result,
+        "This browser could not be secured for trial eligibility. Please try again.",
+      ),
+    );
+  }
+  recoveryId = result.data.recoveryId;
+  try {
+    window.localStorage.setItem(INSTALLATION_RECOVERY_KEY, recoveryId);
+  } catch {
+    // Registration can still submit the value returned by this request.
+  }
+  return { recoveryId, signals };
 }
 
 function ProviderMark({
@@ -77,11 +148,17 @@ export function AuthForm({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState(initialError);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [acceptedAuthority, setAcceptedAuthority] = useState(false);
   const [countryCode, setCountryCode] = useState("");
+  const [businessType, setBusinessType] =
+    useState<BusinessType | "">("");
   const [twoFactorStage, setTwoFactorStage] =
     useState(!isSignup && initialTwoFactor);
   const selectedLaunchMarket = getLaunchMarket(countryCode);
   const selectedCountryName = getCountryName(countryCode);
+  const isCarrier =
+    businessType !== "" && isMotorCarrierBusiness(businessType);
+  const requiresUsdot = countryCode === "US" && isCarrier;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -94,31 +171,79 @@ export function AuthForm({
       setError("Please accept the Terms of Service and Privacy Policy.");
       return;
     }
+    if (isSignup && !acceptedAuthority) {
+      setError(
+        "Confirm that you are authorized to act for this business.",
+      );
+      return;
+    }
 
     const data = new FormData(form);
     const email = String(data.get("email") ?? "").trim().toLowerCase();
     const password = String(data.get("password") ?? "");
-    const payload = isSignup
-      ? {
-          companyName: String(data.get("companyName") ?? "").trim(),
-          fullName: String(data.get("fullName") ?? "").trim(),
-          email,
-          password,
-          countryCode: String(data.get("countryCode") ?? "")
-            .trim()
-            .toUpperCase(),
-          timeZone:
-            Intl.DateTimeFormat().resolvedOptions().timeZone ||
-            "America/Los_Angeles",
-          acceptTerms: true,
-          acceptPrivacy: true,
-        }
-      : { email, password, next: nextPath };
 
     setError("");
     setIsSubmitting(true);
 
     try {
+      const installation = isSignup
+        ? await ensureTrustedInstallation()
+        : null;
+      const payload = isSignup
+        ? {
+            companyName: String(data.get("companyName") ?? "").trim(),
+            dbaName:
+              String(data.get("dbaName") ?? "").trim() || undefined,
+            businessType: String(data.get("businessType") ?? ""),
+            fullName: String(data.get("fullName") ?? "").trim(),
+            representativeJobTitle: String(
+              data.get("representativeJobTitle") ?? "",
+            ).trim(),
+            representativePhone: String(
+              data.get("representativePhone") ?? "",
+            ).trim(),
+            businessPhone: String(
+              data.get("businessPhone") ?? "",
+            ).trim(),
+            email,
+            password,
+            countryCode: String(data.get("countryCode") ?? "")
+              .trim()
+              .toUpperCase(),
+            registeredBusinessAddress: String(
+              data.get("registeredBusinessAddress") ?? "",
+            ).trim(),
+            city: String(data.get("city") ?? "").trim(),
+            stateOrProvince: String(
+              data.get("stateOrProvince") ?? "",
+            ).trim(),
+            postalCode: String(data.get("postalCode") ?? "").trim(),
+            website:
+              String(data.get("website") ?? "").trim() || undefined,
+            publicBusinessProfile:
+              String(data.get("publicBusinessProfile") ?? "").trim() ||
+              undefined,
+            usdotNumber:
+              String(data.get("usdotNumber") ?? "").trim() || undefined,
+            mcNumber:
+              String(data.get("mcNumber") ?? "").trim() || undefined,
+            mxNumber:
+              String(data.get("mxNumber") ?? "").trim() || undefined,
+            ffNumber:
+              String(data.get("ffNumber") ?? "").trim() || undefined,
+            stateBusinessRegistrationNumber:
+              String(
+                data.get("stateBusinessRegistrationNumber") ?? "",
+              ).trim() || undefined,
+            timeZone:
+              Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+            installationRecoveryId: installation?.recoveryId,
+            deviceSignals: installation?.signals,
+            authorityConfirmed: true,
+            acceptTerms: true,
+            acceptPrivacy: true,
+          }
+        : { email, password, next: nextPath };
       const response = await fetch(
         isSignup ? "/api/auth/register" : "/api/auth/login",
         {
@@ -147,6 +272,19 @@ export function AuthForm({
         setTwoFactorStage(true);
         setIsSubmitting(false);
         return;
+      }
+      if (
+        isSignup &&
+        result?.data?.installationRecoveryId
+      ) {
+        try {
+          window.localStorage.setItem(
+            INSTALLATION_RECOVERY_KEY,
+            result.data.installationRecoveryId,
+          );
+        } catch {
+          // The HTTP-only cookie remains the primary device binding.
+        }
       }
       window.location.href =
         result?.data?.redirectTo ?? "/dashboard";
@@ -347,16 +485,50 @@ export function AuthForm({
             />
           </label>
           <label className="auth-field">
-            <span>Company name</span>
+            <span>Legal business name</span>
             <input
               autoComplete="organization"
               name="companyName"
-              placeholder="Northstar Services"
+              placeholder="Northstar Fleet Services LLC"
               required
               type="text"
             />
           </label>
         </div>
+      )}
+
+      {isSignup && (
+        <>
+          <label className="auth-field">
+            <span>Business category</span>
+            <select
+              name="businessType"
+              onChange={(event) =>
+                setBusinessType(event.target.value as BusinessType)
+              }
+              required
+              value={businessType}
+            >
+              <option disabled value="">
+                Select an approved trucking-industry category
+              </option>
+              {BUSINESS_TYPES.map((type) => (
+                <option key={type} value={type}>
+                  {BUSINESS_TYPE_LABELS[type]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="auth-field">
+            <span>DBA name (optional)</span>
+            <input
+              autoComplete="organization"
+              name="dbaName"
+              placeholder="Northstar Mobile Repair"
+              type="text"
+            />
+          </label>
+        </>
       )}
 
       {isSignup && (
@@ -398,12 +570,12 @@ export function AuthForm({
             {selectedLaunchMarket ? (
               <>
                 <CircleCheck aria-hidden="true" size={15} />
-                Prices are localized and billed in{" "}
-                {selectedLaunchMarket.currency}.
+                Paid plans are billed in {selectedLaunchMarket.currency} after
+                business verification.
               </>
             ) : selectedCountryName ? (
               <>
-                {selectedCountryName} is available for the free trial. Paid
+                {selectedCountryName} can submit business verification. Paid
                 plans are coming soon in this market.
               </>
             ) : (
@@ -411,6 +583,162 @@ export function AuthForm({
             )}
           </span>
         </label>
+      )}
+
+      {isSignup && (
+        <>
+          <div className="auth-field-row">
+            <label className="auth-field">
+              <span>Business phone</span>
+              <input
+                autoComplete="tel"
+                inputMode="tel"
+                name="businessPhone"
+                pattern="\+[1-9][0-9]{7,14}"
+                placeholder="+14155550123"
+                required
+                type="tel"
+              />
+            </label>
+            <label className="auth-field">
+              <span>Your direct phone</span>
+              <input
+                autoComplete="tel"
+                inputMode="tel"
+                name="representativePhone"
+                pattern="\+[1-9][0-9]{7,14}"
+                placeholder="+14155550124"
+                required
+                type="tel"
+              />
+            </label>
+          </div>
+          <label className="auth-field">
+            <span>Your job title</span>
+            <input
+              autoComplete="organization-title"
+              name="representativeJobTitle"
+              placeholder="Fleet Operations Manager"
+              required
+              type="text"
+            />
+          </label>
+          <label className="auth-field">
+            <span>Registered business address</span>
+            <input
+              autoComplete="street-address"
+              name="registeredBusinessAddress"
+              placeholder="1250 Industrial Way"
+              required
+              type="text"
+            />
+          </label>
+          <div className="auth-field-row">
+            <label className="auth-field">
+              <span>City</span>
+              <input
+                autoComplete="address-level2"
+                name="city"
+                required
+                type="text"
+              />
+            </label>
+            <label className="auth-field">
+              <span>State or province</span>
+              <input
+                autoComplete="address-level1"
+                name="stateOrProvince"
+                required
+                type="text"
+              />
+            </label>
+          </div>
+          <label className="auth-field">
+            <span>Postal code</span>
+            <input
+              autoComplete="postal-code"
+              name="postalCode"
+              required
+              type="text"
+            />
+          </label>
+          {requiresUsdot ? (
+            <>
+              <label className="auth-field">
+                <span>USDOT number</span>
+                <input
+                  inputMode="numeric"
+                  name="usdotNumber"
+                  pattern="[0-9]{1,12}"
+                  placeholder="1234567"
+                  required
+                  type="text"
+                />
+              </label>
+              <div className="auth-field-row">
+                <label className="auth-field">
+                  <span>MC number (optional)</span>
+                  <input
+                    name="mcNumber"
+                    placeholder="MC123456"
+                    type="text"
+                  />
+                </label>
+                <label className="auth-field">
+                  <span>MX number (optional)</span>
+                  <input
+                    name="mxNumber"
+                    placeholder="MX123456"
+                    type="text"
+                  />
+                </label>
+              </div>
+              <label className="auth-field">
+                <span>FF number (optional)</span>
+                <input
+                  name="ffNumber"
+                  placeholder="FF123456"
+                  type="text"
+                />
+              </label>
+            </>
+          ) : (
+            <label className="auth-field">
+              <span>Business-registration number</span>
+              <input
+                name="stateBusinessRegistrationNumber"
+                required
+                type="text"
+              />
+            </label>
+          )}
+          <div className="auth-field-row">
+            <label className="auth-field">
+              <span>Business website (optional)</span>
+              <input
+                inputMode="url"
+                name="website"
+                placeholder="https://company.example"
+                type="url"
+              />
+            </label>
+            <label className="auth-field">
+              <span>Public business profile (optional)</span>
+              <input
+                inputMode="url"
+                name="publicBusinessProfile"
+                placeholder="https://..."
+                type="url"
+              />
+            </label>
+          </div>
+          {!isCarrier && (
+            <small>
+              Repair and roadside companies must provide a website or public
+              business profile.
+            </small>
+          )}
+        </>
       )}
 
       <label className="auth-field">
@@ -461,21 +789,42 @@ export function AuthForm({
       </label>
 
       {isSignup ? (
-        <label className="auth-checkbox">
-          <input
-            checked={acceptedTerms}
-            onChange={(event) => setAcceptedTerms(event.target.checked)}
-            required
-            type="checkbox"
-          />
-          <span className="auth-checkbox-mark" aria-hidden="true">
-            <Check size={13} strokeWidth={3} />
-          </span>
-          <span>
-            I agree to the <a href="/terms">Terms of Service</a> and{" "}
-            <a href="/privacy">Privacy Policy</a>.
-          </span>
-        </label>
+        <>
+          <label className="auth-checkbox">
+            <input
+              checked={acceptedAuthority}
+              onChange={(event) =>
+                setAcceptedAuthority(event.target.checked)
+              }
+              required
+              type="checkbox"
+            />
+            <span className="auth-checkbox-mark" aria-hidden="true">
+              <Check size={13} strokeWidth={3} />
+            </span>
+            <span>
+              I confirm that I am authorized to act for this business and
+              submit its information for verification.
+            </span>
+          </label>
+          <label className="auth-checkbox">
+            <input
+              checked={acceptedTerms}
+              onChange={(event) =>
+                setAcceptedTerms(event.target.checked)
+              }
+              required
+              type="checkbox"
+            />
+            <span className="auth-checkbox-mark" aria-hidden="true">
+              <Check size={13} strokeWidth={3} />
+            </span>
+            <span>
+              I agree to the <a href="/terms">Terms of Service</a> and{" "}
+              <a href="/privacy">Privacy Policy</a>.
+            </span>
+          </label>
+        </>
       ) : (
         <div className="auth-form-options">
           <label className="auth-checkbox">
@@ -514,7 +863,9 @@ export function AuthForm({
           </>
         ) : (
           <>
-            {isSignup ? "Create free workspace" : "Log in to Locate Now"}
+            {isSignup
+              ? "Create verification workspace"
+              : "Log in to Locate Now"}
             <ArrowRight aria-hidden="true" size={18} />
           </>
         )}

@@ -9,9 +9,11 @@ import { cookies } from "next/headers";
 import { dbConnect } from "@/lib/db";
 import { HttpError } from "@/lib/http";
 import {
+  BusinessVerification,
   Company,
   USER_ROLES,
   User,
+  type BusinessVerificationStatus,
   type UserDocument,
   type UserRole,
 } from "@/models";
@@ -404,6 +406,42 @@ export async function requireCompanySession(
     );
   }
   return { ...session, companyId: session.companyId };
+}
+
+export async function getCompanyVerificationStatus(
+  companyId: string,
+): Promise<BusinessVerificationStatus | null> {
+  await dbConnect();
+  const verification = await BusinessVerification.findOne({ companyId })
+    .select("verificationStatus")
+    .lean();
+  return verification?.verificationStatus ?? null;
+}
+
+export async function requireVerifiedCompanySession(
+  request?: Request,
+  allowedRoles: readonly UserRole[] = COMPANY_ROLES,
+): Promise<AuthContext & { companyId: string }> {
+  const session = await requireCompanySession(request, allowedRoles);
+  const verificationStatus = await getCompanyVerificationStatus(
+    session.companyId,
+  );
+  if (verificationStatus !== "VERIFIED") {
+    throw new HttpError(
+      403,
+      verificationStatus === "SUSPENDED"
+        ? "BUSINESS_VERIFICATION_SUSPENDED"
+        : "BUSINESS_VERIFICATION_REQUIRED",
+      verificationStatus === "SUSPENDED"
+        ? "Business verification is suspended. Contact Locate Now support."
+        : "Complete business verification before using this feature.",
+      {
+        verificationStatus: verificationStatus ?? "NOT_STARTED",
+        verificationUrl: "/dashboard/settings",
+      },
+    );
+  }
+  return session;
 }
 
 async function verifyBootstrapCredentials(
