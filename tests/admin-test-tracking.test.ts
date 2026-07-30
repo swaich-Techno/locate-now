@@ -130,7 +130,7 @@ describe("super-admin test tracking contracts", () => {
     ).toBe(true);
   });
 
-  it("accepts a ping only while the request remains active and unexpired", () => {
+  it("accepts a ping only while the request remains open and unexpired", () => {
     const receivedAt = new Date("2026-07-27T12:00:00.000Z");
     const mutation = activeTrackingDeliveryMutation(
       {
@@ -143,10 +143,16 @@ describe("super-admin test tracking contracts", () => {
 
     expect(mutation.filter).toEqual({
       _id: "request-id",
-      status: "ACTIVE",
+      status: {
+        $in: expect.arrayContaining(["ACTIVE", "WAITING_FOR_PERMISSION"]),
+      },
       expiresAt: { $gt: receivedAt },
     });
-    expect(mutation.update.$set).not.toHaveProperty("status");
-    expect(mutation.update.$inc).toEqual({ pingCount: 1 });
+    expect(mutation.filter.status.$in).not.toContain("RECIPIENT_STOPPED");
+    expect(mutation.update[0].$set).toHaveProperty("status", "ACTIVE");
+    expect(mutation.update[0].$set).toMatchObject({
+      pingCount: { $add: [{ $ifNull: ["$pingCount", 0] }, 1] },
+      locationCount: { $add: [{ $ifNull: ["$locationCount", 0] }, 1] },
+    });
   });
 });

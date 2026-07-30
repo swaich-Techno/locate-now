@@ -22,12 +22,25 @@ import {
   Signal,
   SignalZero,
 } from "lucide-react";
+import {
+  type AdaptiveTrackingReading,
+  shouldDeliverTrackingReading,
+} from "@/lib/tracking-adaptive";
+import { classifyTrackingDeliveryFailure } from "@/lib/tracking-delivery";
+import {
+  TRACKING_QUEUE_FLUSH_BATCH_SIZE,
+  clearTrackingQueue as clearIndexedTrackingQueue,
+  enqueueTrackingEvent,
+  readTrackingQueue,
+  removeTrackingEvents,
+} from "@/lib/tracking-queue";
 
 type ApiEnvelope<T> =
   | { ok: true; data: T }
   | { ok: false; error: { code?: string; message: string } };
 
 type Assignment = {
+  publicId: string;
   title: string;
   driverName: string;
   vehicleLabel: string;
@@ -39,6 +52,7 @@ type Assignment = {
 
 type Reading = {
   deviceId: string;
+  clientEventId: string;
   latitude: number;
   longitude: number;
   accuracy: number;
@@ -62,6 +76,8 @@ type TrackState =
   | "closed"
   | "error";
 
+type SendOutcome = "DELIVERED" | "RETRY" | "DISCARD" | "TERMINAL";
+
 const copy = {
   en: {
     consent: "You decide when sharing starts and stops.",
@@ -76,6 +92,9 @@ const copy = {
     sharingBody: "Verified updates are being delivered securely.",
     queuedTitle: "Updates are queued.",
     queuedBody: "Keep this page open. We will deliver them when your connection returns.",
+    pausedTitle: "Sharing stopped on this device.",
+    pausedBody:
+      "You have stopped sending location from this device. The service request remains open until the sender closes it.",
     deniedTitle: "Location access is blocked.",
     deniedBody: "Allow Precise Location for this browser, then try again.",
     unavailableTitle: "Location is unavailable.",
@@ -84,7 +103,8 @@ const copy = {
     closedBody: "No more location updates can be sent with this link.",
     start: "Start live sharing",
     retry: "Try again",
-    stop: "End sharing",
+    stop: "Stop sharing from this device",
+    restart: "Restart location sharing",
     map: "Open in Maps",
     accuracy: "Accuracy",
     lastUpdate: "Last update",
@@ -110,6 +130,9 @@ const copy = {
     sharingBody: "Las actualizaciones verificadas se envían de forma segura.",
     queuedTitle: "Las actualizaciones están en espera.",
     queuedBody: "Mantén esta página abierta. Las enviaremos cuando vuelva la conexión.",
+    pausedTitle: "Dejaste de compartir desde este dispositivo.",
+    pausedBody:
+      "Dejaste de enviar tu ubicación desde este dispositivo. La solicitud de servicio sigue abierta hasta que el remitente la cierre.",
     deniedTitle: "El acceso a la ubicación está bloqueado.",
     deniedBody: "Permite la ubicación precisa para este navegador e inténtalo de nuevo.",
     unavailableTitle: "La ubicación no está disponible.",
@@ -118,7 +141,8 @@ const copy = {
     closedBody: "Este enlace ya no puede enviar actualizaciones de ubicación.",
     start: "Comenzar a compartir",
     retry: "Intentar de nuevo",
-    stop: "Finalizar",
+    stop: "Dejar de compartir desde este dispositivo",
+    restart: "Reiniciar ubicación compartida",
     map: "Abrir en Mapas",
     accuracy: "Precisión",
     lastUpdate: "Última actualización",
@@ -169,11 +193,17 @@ export function TrackingClient({ token }: { token: string }) {
   const watchRef = useRef<number | null>(null);
   const sequenceRef = useRef(0);
   const deviceRef = useRef("");
-  const lastSentRef = useRef(0);
-  const bestAccuracyRef = useRef(Number.POSITIVE_INFINITY);
   const stateRef = useRef<TrackState>("loading");
+  const latestReadingRef = useRef<Reading | null>(null);
+  const lastScheduledReadingRef = useRef<AdaptiveTrackingReading | null>(null);
+  const connectionRef = useRef(
+    typeof navigator === "undefined" ? true : navigator.onLine,
+  );
+  const queueBusyRef = useRef(false);
+  const stopRef = useRef(false);
+  const requestStatusRef = useRef("");
+  const queueScopeRef = useRef("");
   const c = copy[language];
-  const queueKey = `locate-now-queue-${token.slice(0, 12)}`;
   const sequenceKey = `locate-now-sequence-${token.slice(0, 12)}`;
 
   const changeState = useCallback((next: TrackState) => {
@@ -181,98 +211,132 @@ export function TrackingClient({ token }: { token: string }) {
     setState(next);
   }, []);
 
-  const readQueue = useCallback((): Reading[] => {
-    try {
-      const value = JSON.parse(localStorage.getItem(queueKey) ?? "[]");
-      return Array.isArray(value) ? value : [];
-    } catch {
-      return [];
+  const stopWatcher = useCallback(() => {
+    if (watchRef.current !== null) {
+      navigator.geolocation.clearWatch(watchRef.current);
+      watchRef.current = null;
     }
-  }, [queueKey]);
+  }, []);
 
-  const clearQueue = useCallback(() => {
+  const clearQueue = useCallback(async () => {
+    const scope = queueScopeRef.current;
+    if (!scope) return;
     try {
-      localStorage.removeItem(queueKey);
+      await clearIndexedTrackingQueue(scope);
     } catch {
-      // Clearing the active watch still stops new readings if storage is unavailable.
+      // The watcher is still stopped even when persistent browser storage is unavailable.
     }
-  }, [queueKey]);
+  }, []);
 
-  const saveQueue = useCallback((payload: Reading) => {
-    if (stateRef.current === "closed") return;
+  const saveQueue = useCallback(async (payload: Reading) => {
+    const scope = queueScopeRef.current;
+    if (!scope || stopRef.current || stateRef.current === "closed") return false;
     try {
-      const queue = readQueue();
-      queue.push({ ...payload, queuedOffline: true });
-      localStorage.setItem(queueKey, JSON.stringify(queue.slice(-100)));
+      await enqueueTrackingEvent(scope, {
+        ...payload,
+        queuedOffline: true,
+      });
+      changeState("queued");
+      return true;
     } catch {
-      // The visible offline state is still accurate if storage is unavailable.
+      setError(
+        "This browser could not save an offline update. Keep this page open and reconnect.",
+      );
+      return false;
     }
-  }, [queueKey, readQueue]);
+  }, [changeState]);
 
   const sendReading = useCallback(async (payload: Reading, fromQueue = false) => {
+    if (stopRef.current) return "DISCARD" as const;
     try {
       const response = await fetch(`/api/track/${token}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...payload, queuedOffline: fromQueue || payload.queuedOffline }),
       });
-      const result = (await response.json()) as ApiEnvelope<{ delivered: boolean }>;
+      const result = (await response.json()) as ApiEnvelope<{
+        delivered: boolean;
+        duplicate?: boolean;
+      }>;
       if (!result.ok) {
-        if (response.status === 410 || response.status === 404) {
-          if (watchRef.current !== null) {
-            navigator.geolocation.clearWatch(watchRef.current);
-            watchRef.current = null;
-          }
-          try {
-            localStorage.removeItem(queueKey);
-          } catch {
-            // The tracking watch is still stopped if storage is unavailable.
-          }
+        const disposition = classifyTrackingDeliveryFailure(
+          response.status,
+          result.error.code,
+        );
+        setError(result.error.message);
+        if (disposition === "TERMINAL") {
+          stopRef.current = true;
+          stopWatcher();
+          await clearQueue();
           changeState("closed");
+        } else if (disposition === "RETRY" && !fromQueue) {
+          await saveQueue(payload);
         }
-        throw new Error(result.error.message);
+        return disposition;
       }
       setSentCount((count) => count + 1);
-      if (stateRef.current !== "paused" && stateRef.current !== "closed") changeState("sharing");
-      return true;
+      if (!stopRef.current && stateRef.current !== "closed") {
+        requestStatusRef.current = "ACTIVE";
+        changeState("sharing");
+      }
+      return "DELIVERED";
     } catch (sendError) {
-      if (!fromQueue && stateRef.current !== "closed") {
-        saveQueue(payload);
-        changeState("queued");
+      if (stopRef.current) return "DISCARD";
+      if (!fromQueue) {
+        await saveQueue(payload);
       }
       setError(sendError instanceof Error ? sendError.message : "Could not deliver this update.");
-      return false;
+      return "RETRY";
     }
-  }, [changeState, queueKey, saveQueue, token]);
+  }, [changeState, clearQueue, saveQueue, stopWatcher, token]);
 
   const flushQueue = useCallback(async () => {
-    const sharingEnded = () => stateRef.current === "closed";
-    if (sharingEnded()) {
-      clearQueue();
+    if (queueBusyRef.current) return;
+    if (stopRef.current || stateRef.current === "closed") {
+      await clearQueue();
       return;
     }
     if (!navigator.onLine) return;
-    const queue = readQueue();
-    if (!queue.length) return;
-    const remaining: Reading[] = [];
-    for (const payload of queue) {
-      if (sharingEnded()) break;
-      const delivered = await sendReading(payload, true);
-      if (!delivered && !sharingEnded()) {
-        remaining.push(payload);
-      }
-      if (sharingEnded()) break;
-    }
+    const scope = queueScopeRef.current;
+    if (!scope) return;
+    queueBusyRef.current = true;
     try {
-      if (sharingEnded()) {
-        localStorage.removeItem(queueKey);
-      } else {
-        localStorage.setItem(queueKey, JSON.stringify(remaining));
+      while (navigator.onLine && !stopRef.current) {
+        const queued = await readTrackingQueue<Reading>(scope);
+        const batch = queued.slice(0, TRACKING_QUEUE_FLUSH_BATCH_SIZE);
+        if (!batch.length) break;
+        const removeIds: string[] = [];
+        let retryLater = false;
+        for (const event of batch) {
+          if (stopRef.current) break;
+          const outcome: SendOutcome = await sendReading(
+            { ...event.payload, queuedOffline: true },
+            true,
+          );
+          if (outcome === "DELIVERED" || outcome === "DISCARD") {
+            removeIds.push(event.clientEventId);
+          } else if (outcome === "TERMINAL") {
+            await clearQueue();
+            retryLater = true;
+            break;
+          } else {
+            retryLater = true;
+            break;
+          }
+        }
+        await removeTrackingEvents(scope, removeIds);
+        if (retryLater || batch.length < TRACKING_QUEUE_FLUSH_BATCH_SIZE) break;
       }
-    } catch {
-      // Ignore unavailable storage.
+    } catch (queueError) {
+      setError(
+        queueError instanceof Error
+          ? queueError.message
+          : "Queued updates could not be synchronized.",
+      );
+    } finally {
+      queueBusyRef.current = false;
     }
-  }, [clearQueue, queueKey, readQueue, sendReading]);
+  }, [clearQueue, sendReading]);
 
   useEffect(() => {
     deviceRef.current = deviceId();
@@ -294,8 +358,17 @@ export function TrackingClient({ token }: { token: string }) {
           if ([404, 410].includes(response.status)) changeState("closed");
           throw new Error(payload.error.message);
         }
-        setAssignment(payload.data.request);
-        changeState("ready");
+        const nextAssignment = payload.data.request;
+        setAssignment(nextAssignment);
+        queueScopeRef.current = nextAssignment.publicId;
+        requestStatusRef.current = nextAssignment.status;
+        if (nextAssignment.status === "RECIPIENT_STOPPED") {
+          stopRef.current = true;
+          changeState("paused");
+        } else {
+          stopRef.current = false;
+          changeState("ready");
+        }
       })
       .catch((loadError) => {
         setError(loadError instanceof Error ? loadError.message : "This link could not be opened.");
@@ -303,41 +376,108 @@ export function TrackingClient({ token }: { token: string }) {
       });
 
     const handleOnline = () => {
+      connectionRef.current = true;
       setOnline(true);
-      if (stateRef.current !== "closed") void flushQueue();
+      if (
+        !stopRef.current &&
+        stateRef.current !== "closed" &&
+        watchRef.current !== null
+      ) {
+        void flushQueue();
+      }
     };
-    const handleOffline = () => setOnline(false);
+    const handleOffline = () => {
+      connectionRef.current = false;
+      setOnline(false);
+    };
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
     return () => {
+      stopRef.current = true;
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
-      if (watchRef.current !== null) navigator.geolocation.clearWatch(watchRef.current);
+      stopWatcher();
     };
-  }, [changeState, flushQueue, sequenceKey, token]);
+  }, [changeState, flushQueue, sequenceKey, stopWatcher, token]);
 
-  function startSharing() {
+  async function sendRecipientAction(
+    action: "START_SHARING" | "STOP_SHARING",
+  ) {
+    try {
+      const response = await fetch(`/api/track/${token}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action,
+          deviceId: deviceRef.current,
+          clientEventId: crypto.randomUUID(),
+        }),
+        keepalive: action === "STOP_SHARING",
+      });
+      const result = (await response.json()) as ApiEnvelope<{
+        status: string;
+        requestRemainsOpen: boolean;
+      }>;
+      if (!result.ok) {
+        setError(result.error.message);
+        const disposition = classifyTrackingDeliveryFailure(
+          response.status,
+          result.error.code,
+        );
+        if (disposition === "TERMINAL") {
+          stopRef.current = true;
+          stopWatcher();
+          await clearQueue();
+          changeState("closed");
+          return false;
+        }
+        return disposition === "RETRY";
+      }
+      requestStatusRef.current = result.data.status;
+      return true;
+    } catch (actionError) {
+      setError(
+        actionError instanceof Error
+          ? actionError.message
+          : "Could not synchronize the sharing status.",
+      );
+      return action === "START_SHARING";
+    }
+  }
+
+  async function startSharing() {
     if (!("geolocation" in navigator)) {
       changeState("unavailable");
       return;
     }
-    if (watchRef.current !== null) navigator.geolocation.clearWatch(watchRef.current);
-    bestAccuracyRef.current = Number.POSITIVE_INFINITY;
-    lastSentRef.current = 0;
+    stopWatcher();
+    stopRef.current = false;
+    lastScheduledReadingRef.current = null;
     changeState("locating");
     setError("");
+    if (!(await sendRecipientAction("START_SHARING"))) return;
+    if (navigator.onLine) void flushQueue();
 
     watchRef.current = navigator.geolocation.watchPosition(
       (position) => {
+        if (stopRef.current) return;
+        const adaptiveReading: AdaptiveTrackingReading = {
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+          accuracy: position.coords.accuracy,
+          speed: position.coords.speed,
+          capturedAt: position.timestamp,
+        };
+        if (
+          !shouldDeliverTrackingReading({
+            current: adaptiveReading,
+            lastDelivered: lastScheduledReadingRef.current,
+          })
+        ) {
+          return;
+        }
+        lastScheduledReadingRef.current = adaptiveReading;
         const now = Date.now();
-        const improvedBy = bestAccuracyRef.current - position.coords.accuracy;
-        const shouldSend =
-          lastSentRef.current === 0 ||
-          now - lastSentRef.current >= 10_000 ||
-          improvedBy >= 10;
-        if (!shouldSend) return;
-        bestAccuracyRef.current = Math.min(bestAccuracyRef.current, position.coords.accuracy);
-        lastSentRef.current = now;
         sequenceRef.current = Math.max(sequenceRef.current + 1, now);
         try {
           localStorage.setItem(sequenceKey, String(sequenceRef.current));
@@ -346,6 +486,7 @@ export function TrackingClient({ token }: { token: string }) {
         }
         const payload: Reading = {
           deviceId: deviceRef.current,
+          clientEventId: crypto.randomUUID(),
           latitude: position.coords.latitude,
           longitude: position.coords.longitude,
           accuracy: position.coords.accuracy,
@@ -353,17 +494,18 @@ export function TrackingClient({ token }: { token: string }) {
           heading: position.coords.heading,
           speed: position.coords.speed,
           capturedAt: position.timestamp,
-          queuedOffline: !navigator.onLine,
+          queuedOffline: !connectionRef.current,
           sequence: sequenceRef.current,
         };
+        latestReadingRef.current = payload;
         setReading(payload);
-        if (navigator.onLine) void sendReading(payload);
+        if (connectionRef.current) void sendReading(payload);
         else {
-          saveQueue(payload);
-          changeState("queued");
+          void saveQueue(payload);
         }
       },
       (geoError) => {
+        stopWatcher();
         changeState(geoError.code === geoError.PERMISSION_DENIED ? "denied" : "unavailable");
         setError(geoError.message);
       },
@@ -372,21 +514,12 @@ export function TrackingClient({ token }: { token: string }) {
   }
 
   async function stopSharing() {
-    changeState("closed");
-    clearQueue();
-    if (watchRef.current !== null) {
-      navigator.geolocation.clearWatch(watchRef.current);
-      watchRef.current = null;
-    }
-    try {
-      await fetch(`/api/track/${token}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "COMPLETE" }),
-      });
-    } catch {
-      // Sharing has still stopped locally and queued coordinates stay discarded.
-    }
+    stopRef.current = true;
+    requestStatusRef.current = "RECIPIENT_STOPPED";
+    stopWatcher();
+    await clearQueue();
+    changeState("paused");
+    await sendRecipientAction("STOP_SHARING");
   }
 
   const presentation = {
@@ -395,10 +528,10 @@ export function TrackingClient({ token }: { token: string }) {
     locating: { title: c.locatingTitle, body: c.locatingBody, icon: Crosshair },
     sharing: { title: c.sharingTitle, body: c.sharingBody, icon: Radio },
     queued: { title: c.queuedTitle, body: c.queuedBody, icon: SignalZero },
-    paused: { title: c.readyTitle, body: c.readyBody, icon: MapPin },
+    paused: { title: c.pausedTitle, body: c.pausedBody, icon: MapPin },
     denied: { title: c.deniedTitle, body: c.deniedBody, icon: AlertTriangle },
     unavailable: { title: c.unavailableTitle, body: c.unavailableBody, icon: AlertTriangle },
-    closed: { title: c.closedTitle, body: c.closedBody, icon: Check },
+    closed: { title: c.closedTitle, body: error || c.closedBody, icon: Check },
     error: { title: "We could not open this request.", body: error || "Check the link and try again.", icon: AlertTriangle },
   }[state];
   const StateIcon = presentation.icon;
@@ -469,14 +602,14 @@ export function TrackingClient({ token }: { token: string }) {
             </div>
           )}
 
-          {["ready", "denied", "unavailable", "error"].includes(state) && (
-            <button className="track-primary" type="button" onClick={startSharing} disabled={!assignment}>
+          {["ready", "paused", "denied", "unavailable", "error"].includes(state) && (
+            <button className="track-primary" type="button" onClick={() => void startSharing()} disabled={!assignment}>
               {state === "ready" ? <Radio size={20} /> : <RefreshCw size={19} />}
-              {state === "ready" ? c.start : c.retry}
+              {state === "paused" ? c.restart : state === "ready" ? c.start : c.retry}
             </button>
           )}
           {["sharing", "queued", "locating"].includes(state) && (
-            <button className="track-stop" type="button" onClick={stopSharing}>
+            <button className="track-stop" type="button" onClick={() => void stopSharing()}>
               <CircleStop size={19} /> {c.stop}
             </button>
           )}

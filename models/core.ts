@@ -22,13 +22,34 @@ export type UserStatus = (typeof USER_STATUSES)[number];
 
 export const TRACKING_REQUEST_STATUSES = [
   "DRAFT",
+  "CREATED",
+  "MESSAGE_SENT",
+  "LINK_OPENED",
+  "WAITING_FOR_PERMISSION",
   "ACTIVE",
+  "LOCATION_STALE",
+  "RECIPIENT_STOPPED",
+  "RECIPIENT_OFFLINE",
+  "ENDED_BY_SENDER",
   "COMPLETED",
   "CANCELLED",
   "EXPIRED",
+  "LINK_REPLACED",
+  "ARCHIVED",
 ] as const;
 export type TrackingRequestStatus =
   (typeof TRACKING_REQUEST_STATUSES)[number];
+
+export const TRACKING_RECIPIENT_EVENTS = [
+  "LINK_OPENED",
+  "WAITING_FOR_PERMISSION",
+  "LOCATION_RECEIVED",
+  "RECIPIENT_STOPPED_SHARING",
+  "RECIPIENT_RESTARTED_SHARING",
+  "RECIPIENT_OFFLINE",
+] as const;
+export type TrackingRecipientEvent =
+  (typeof TRACKING_RECIPIENT_EVENTS)[number];
 
 export const NOTIFICATION_TYPES = [
   "TRACKING_STARTED",
@@ -238,6 +259,19 @@ userSchema.index({ email: 1 }, { unique: true });
 userSchema.index({ companyId: 1, role: 1, status: 1 });
 userSchema.index({ role: 1, createdAt: -1 });
 
+export interface LatestLocationSnapshot {
+  latitude: number;
+  longitude: number;
+  accuracy: number;
+  altitude?: number | null;
+  heading?: number | null;
+  speed?: number | null;
+  capturedAt: Date;
+  receivedAt: Date;
+  source: "BROWSER_GEOLOCATION";
+  clientEventId: string;
+}
+
 export interface TrackingRequestRecord {
   companyId: Types.ObjectId;
   createdById: Types.ObjectId;
@@ -254,6 +288,12 @@ export interface TrackingRequestRecord {
   consentedAt?: Date | null;
   firstLocationAt?: Date | null;
   lastLocationAt?: Date | null;
+  latestLocation?: LatestLocationSnapshot | null;
+  locationCount: number;
+  lastRecipientEvent?: TrackingRecipientEvent | null;
+  lastRecipientEventAt?: Date | null;
+  recipientStoppedAt?: Date | null;
+  recipientSharingResumedAt?: Date | null;
   endedAt?: Date | null;
   cancelledById?: Types.ObjectId | null;
   pingCount: number;
@@ -261,6 +301,38 @@ export interface TrackingRequestRecord {
   createdAt: Date;
   updatedAt: Date;
 }
+
+const latestLocationSchema = new Schema<LatestLocationSnapshot>(
+  {
+    latitude: { type: Number, required: true, min: -90, max: 90 },
+    longitude: { type: Number, required: true, min: -180, max: 180 },
+    accuracy: {
+      type: Number,
+      required: true,
+      min: Number.MIN_VALUE,
+      max: 100_000,
+    },
+    altitude: { type: Number, default: null },
+    heading: { type: Number, min: 0, max: 360, default: null },
+    speed: { type: Number, min: 0, default: null },
+    capturedAt: { type: Date, required: true },
+    receivedAt: { type: Date, required: true },
+    source: {
+      type: String,
+      enum: ["BROWSER_GEOLOCATION"],
+      required: true,
+      default: "BROWSER_GEOLOCATION",
+    },
+    clientEventId: {
+      type: String,
+      required: true,
+      trim: true,
+      minlength: 16,
+      maxlength: 80,
+    },
+  },
+  { _id: false, versionKey: false },
+);
 
 const trackingRequestSchema = new Schema<TrackingRequestRecord>(
   {
@@ -290,6 +362,16 @@ const trackingRequestSchema = new Schema<TrackingRequestRecord>(
     consentedAt: { type: Date, default: null },
     firstLocationAt: { type: Date, default: null },
     lastLocationAt: { type: Date, default: null },
+    latestLocation: { type: latestLocationSchema, default: null },
+    locationCount: { type: Number, required: true, min: 0, default: 0 },
+    lastRecipientEvent: {
+      type: String,
+      enum: TRACKING_RECIPIENT_EVENTS,
+      default: null,
+    },
+    lastRecipientEventAt: { type: Date, default: null },
+    recipientStoppedAt: { type: Date, default: null },
+    recipientSharingResumedAt: { type: Date, default: null },
     endedAt: { type: Date, default: null },
     cancelledById: { type: objectId, ref: "User", default: null },
     pingCount: { type: Number, required: true, min: 0, default: 0 },
@@ -309,11 +391,16 @@ trackingRequestSchema.index(
   { name: "company_test_tracking_requests" },
 );
 trackingRequestSchema.index({ status: 1, expiresAt: 1 });
+trackingRequestSchema.index({
+  companyId: 1,
+  "latestLocation.receivedAt": -1,
+});
 
 export interface LocationPingRecord {
   companyId: Types.ObjectId;
   trackingRequestId: Types.ObjectId;
   deviceId: string;
+  clientEventId: string;
   latitude: number;
   longitude: number;
   accuracy: number;
@@ -322,6 +409,7 @@ export interface LocationPingRecord {
   speed?: number | null;
   capturedAt: Date;
   receivedAt: Date;
+  source: "BROWSER_GEOLOCATION";
   queuedOffline: boolean;
   sequence?: number | null;
   expiresAt: Date;
@@ -344,14 +432,32 @@ const locationPingSchema = new Schema<LocationPingRecord>(
       minlength: 8,
       maxlength: 128,
     },
+    clientEventId: {
+      type: String,
+      required: true,
+      trim: true,
+      minlength: 16,
+      maxlength: 80,
+    },
     latitude: { type: Number, required: true, min: -90, max: 90 },
     longitude: { type: Number, required: true, min: -180, max: 180 },
-    accuracy: { type: Number, required: true, min: 0, max: 100_000 },
+    accuracy: {
+      type: Number,
+      required: true,
+      min: Number.MIN_VALUE,
+      max: 100_000,
+    },
     altitude: { type: Number, default: null },
     heading: { type: Number, min: 0, max: 360, default: null },
     speed: { type: Number, min: 0, default: null },
     capturedAt: { type: Date, required: true },
     receivedAt: { type: Date, required: true, default: Date.now },
+    source: {
+      type: String,
+      enum: ["BROWSER_GEOLOCATION"],
+      required: true,
+      default: "BROWSER_GEOLOCATION",
+    },
     queuedOffline: { type: Boolean, required: true, default: false },
     sequence: { type: Number, min: 0, default: null },
     expiresAt: { type: Date, required: true },
@@ -363,6 +469,14 @@ locationPingSchema.index({
   capturedAt: -1,
 });
 locationPingSchema.index({ companyId: 1, receivedAt: -1 });
+locationPingSchema.index(
+  { trackingRequestId: 1, clientEventId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { clientEventId: { $type: "string" } },
+    name: "unique_tracking_client_event",
+  },
+);
 locationPingSchema.index(
   { trackingRequestId: 1, deviceId: 1, sequence: 1 },
   {

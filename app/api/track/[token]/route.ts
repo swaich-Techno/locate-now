@@ -1,17 +1,28 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { dbConnect } from "@/lib/db";
-import { activeTrackingDeliveryMutation } from "@/lib/tracking-delivery";
 import {
   assertRateLimit,
+  assertSameOrigin,
   getClientIp,
+  getUserAgent,
   handleRouteError,
   HttpError,
   isMongoDuplicateKey,
   jsonSuccess,
   readJson,
 } from "@/lib/http";
-import { Company, LocationPing, TrackingRequest } from "@/models";
+import {
+  TRACKING_RECIPIENT_ACTIONS,
+  activeTrackingDeliveryMutation,
+  recipientTrackingActionMutation,
+} from "@/lib/tracking-delivery";
+import {
+  AuditLog,
+  Company,
+  LocationPing,
+  TrackingRequest,
+} from "@/models";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,9 +30,10 @@ export const dynamic = "force-dynamic";
 const pingSchema = z
   .object({
     deviceId: z.string().trim().min(8).max(128),
+    clientEventId: z.string().uuid(),
     latitude: z.number().finite().min(-90).max(90),
     longitude: z.number().finite().min(-180).max(180),
-    accuracy: z.number().finite().min(0).max(100_000),
+    accuracy: z.number().finite().positive().max(100_000),
     altitude: z.number().finite().nullable().optional(),
     heading: z.number().finite().min(0).max(360).nullable().optional(),
     speed: z.number().finite().min(0).nullable().optional(),
@@ -30,6 +42,23 @@ const pingSchema = z
     sequence: z.number().int().min(0).optional(),
   })
   .strict();
+
+const recipientActionSchema = z
+  .object({
+    action: z.enum(TRACKING_RECIPIENT_ACTIONS),
+    deviceId: z.string().trim().min(8).max(128),
+    clientEventId: z.string().uuid(),
+  })
+  .strict();
+
+const TERMINAL_REQUEST_STATUSES = new Set([
+  "CANCELLED",
+  "ENDED_BY_SENDER",
+  "COMPLETED",
+  "ARCHIVED",
+]);
+const MAX_PAST_CLOCK_SKEW_MS = 24 * 60 * 60 * 1_000;
+const MAX_FUTURE_CLOCK_SKEW_MS = 5 * 60 * 1_000;
 
 function hashToken(token: string) {
   return createHash("sha256").update(token).digest("hex");
@@ -46,11 +75,20 @@ async function resolveRequest(token: string) {
   if (!record) {
     throw new HttpError(404, "LINK_NOT_FOUND", "This tracking link is invalid.");
   }
-  if (record.status === "CANCELLED" || record.status === "COMPLETED") {
+  if (record.status === "LINK_REPLACED") {
+    throw new HttpError(
+      410,
+      "LINK_REPLACED",
+      "This tracking link was replaced. Ask the sender for the new link.",
+    );
+  }
+  if (TERMINAL_REQUEST_STATUSES.has(record.status)) {
     throw new HttpError(
       410,
       "LINK_CLOSED",
-      "This tracking request has already ended.",
+      record.status === "ENDED_BY_SENDER" || record.status === "CANCELLED"
+        ? "This location request was ended by the sender."
+        : "This tracking request has already ended.",
     );
   }
   if (record.expiresAt.getTime() <= Date.now()) {
@@ -83,6 +121,7 @@ export async function GET(
     }
     return jsonSuccess({
       request: {
+        publicId: record.publicId,
         title: record.title,
         driverName: record.driverName,
         vehicleLabel: record.vehicleLabel ?? "",
@@ -103,13 +142,18 @@ export async function POST(
 ) {
   try {
     const { token } = await context.params;
+    assertSameOrigin(request);
     const ipAddress = getClientIp(request);
     assertRateLimit(`track:${hashToken(token)}:${ipAddress}`, {
-      limit: 180,
+      limit: 900,
       windowMs: 60 * 60 * 1_000,
     });
     const input = await readJson(request, pingSchema);
-    if (Math.abs(Date.now() - input.capturedAt) > 30 * 24 * 60 * 60 * 1_000) {
+    const currentTime = Date.now();
+    if (
+      input.capturedAt < currentTime - MAX_PAST_CLOCK_SKEW_MS ||
+      input.capturedAt > currentTime + MAX_FUTURE_CLOCK_SKEW_MS
+    ) {
       throw new HttpError(
         422,
         "INVALID_TIMESTAMP",
@@ -117,6 +161,13 @@ export async function POST(
       );
     }
     const record = await resolveRequest(token);
+    if (record.status === "RECIPIENT_STOPPED") {
+      throw new HttpError(
+        409,
+        "RECIPIENT_STOPPED",
+        "Location sharing is stopped on this device. Restart sharing before sending another position.",
+      );
+    }
     const company = await Company.findById(record.companyId)
       .select("dataRetentionDays status")
       .lean();
@@ -138,6 +189,7 @@ export async function POST(
         companyId: record.companyId,
         trackingRequestId: record._id,
         deviceId: input.deviceId,
+        clientEventId: input.clientEventId,
         latitude: input.latitude,
         longitude: input.longitude,
         accuracy: input.accuracy,
@@ -146,6 +198,7 @@ export async function POST(
         speed: input.speed ?? null,
         capturedAt: new Date(input.capturedAt),
         receivedAt: now,
+        source: "BROWSER_GEOLOCATION",
         queuedOffline: input.queuedOffline,
         sequence: input.sequence ?? null,
         expiresAt,
@@ -153,10 +206,25 @@ export async function POST(
       createdPingId = ping._id.toString();
     } catch (error) {
       if (!isMongoDuplicateKey(error)) throw error;
-      return jsonSuccess({ delivered: true, duplicate: true, receivedAt: now });
+      return jsonSuccess({
+        delivered: true,
+        duplicate: true,
+        clientEventId: input.clientEventId,
+        receivedAt: now,
+      });
     }
 
-    const mutation = activeTrackingDeliveryMutation(record, now);
+    const mutation = activeTrackingDeliveryMutation(record, now, {
+      latitude: input.latitude,
+      longitude: input.longitude,
+      accuracy: input.accuracy,
+      altitude: input.altitude ?? null,
+      heading: input.heading ?? null,
+      speed: input.speed ?? null,
+      capturedAt: new Date(input.capturedAt),
+      source: "BROWSER_GEOLOCATION",
+      clientEventId: input.clientEventId,
+    });
     const delivery = await TrackingRequest.updateOne(
       mutation.filter,
       mutation.update,
@@ -171,7 +239,15 @@ export async function POST(
         "This tracking request has already ended.",
       );
     }
-    return jsonSuccess({ delivered: true, receivedAt: now }, 201);
+    return jsonSuccess(
+      {
+        delivered: true,
+        duplicate: false,
+        clientEventId: input.clientEventId,
+        receivedAt: now,
+      },
+      201,
+    );
   } catch (error) {
     return handleRouteError(error);
   }
@@ -183,15 +259,111 @@ export async function PATCH(
 ) {
   try {
     const { token } = await context.params;
-    const action = await readJson(
-      request,
-      z.object({ action: z.literal("COMPLETE") }).strict(),
-    );
+    assertSameOrigin(request);
+    const ipAddress = getClientIp(request);
+    assertRateLimit(`track-action:${hashToken(token)}:${ipAddress}`, {
+      limit: 60,
+      windowMs: 60 * 60 * 1_000,
+    });
+    const input = await readJson(request, recipientActionSchema);
     const record = await resolveRequest(token);
-    record.status = "COMPLETED";
-    record.endedAt = new Date();
-    await record.save();
-    return jsonSuccess({ status: action.action });
+    const now = new Date();
+
+    if (input.action === "STOP_SHARING") {
+      if (record.status === "RECIPIENT_STOPPED") {
+        return jsonSuccess({
+          status: "RECIPIENT_STOPPED",
+          duplicate: true,
+          requestRemainsOpen: true,
+        });
+      }
+      const transition = recipientTrackingActionMutation(
+        record,
+        input.action,
+        now,
+      );
+      const stopped = await TrackingRequest.findOneAndUpdate(
+        transition.filter,
+        transition.update,
+        { new: true },
+      );
+      if (!stopped) {
+        throw new HttpError(
+          409,
+          "REQUEST_STATE_CHANGED",
+          "The request changed while sharing was stopping. Refresh this page.",
+        );
+      }
+      await AuditLog.create({
+        companyId: record.companyId,
+        actorId: null,
+        actorEmail: null,
+        actorRole: null,
+        action: "RECIPIENT_STOPPED_SHARING",
+        entityType: "TrackingRequest",
+        entityId: record._id.toString(),
+        ipAddress,
+        userAgent: getUserAgent(request),
+        metadata: {
+          deviceId: input.deviceId,
+          clientEventId: input.clientEventId,
+          requestRemainsOpen: true,
+        },
+      });
+      return jsonSuccess({
+        status: "RECIPIENT_STOPPED",
+        duplicate: false,
+        requestRemainsOpen: true,
+      });
+    }
+
+    const restarting = record.status === "RECIPIENT_STOPPED";
+    if (record.status === "WAITING_FOR_PERMISSION") {
+      return jsonSuccess({
+        status: "WAITING_FOR_PERMISSION",
+        duplicate: true,
+        requestRemainsOpen: true,
+      });
+    }
+    const transition = recipientTrackingActionMutation(
+      record,
+      input.action,
+      now,
+    );
+    const started = await TrackingRequest.findOneAndUpdate(
+      transition.filter,
+      transition.update,
+      { new: true },
+    );
+    if (!started) {
+      throw new HttpError(
+        409,
+        "REQUEST_STATE_CHANGED",
+        "The request changed before location permission could be requested.",
+      );
+    }
+    await AuditLog.create({
+      companyId: record.companyId,
+      actorId: null,
+      actorEmail: null,
+      actorRole: null,
+      action: restarting
+        ? "RECIPIENT_RESTARTED_SHARING"
+        : "RECIPIENT_WAITING_FOR_PERMISSION",
+      entityType: "TrackingRequest",
+      entityId: record._id.toString(),
+      ipAddress,
+      userAgent: getUserAgent(request),
+      metadata: {
+        deviceId: input.deviceId,
+        clientEventId: input.clientEventId,
+      },
+    });
+    return jsonSuccess({
+      status: "WAITING_FOR_PERMISSION",
+      duplicate: false,
+      requestRemainsOpen: true,
+    });
   } catch (error) {
     return handleRouteError(error);
   }
