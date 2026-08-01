@@ -1,15 +1,16 @@
-import {
+import mongoose, {
   type HydratedDocument,
   type Model,
   Schema,
   Types,
   model,
-  models,
 } from "mongoose";
 import {
   BUSINESS_TYPES,
   type BusinessType,
 } from "../lib/business/types";
+
+const { models } = mongoose;
 
 export const BUSINESS_VERIFICATION_STATUSES = [
   "DRAFT",

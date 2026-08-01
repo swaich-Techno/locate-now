@@ -1,11 +1,12 @@
-import {
+import mongoose, {
   type HydratedDocument,
   type Model,
   Schema,
   Types,
   model,
-  models,
 } from "mongoose";
+
+const { models } = mongoose;
 
 const objectId = Schema.Types.ObjectId;
 

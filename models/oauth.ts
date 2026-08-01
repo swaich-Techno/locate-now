@@ -1,11 +1,12 @@
-import {
+import mongoose, {
   type HydratedDocument,
   type Model,
   Schema,
   Types,
   model,
-  models,
 } from "mongoose";
+
+const { models } = mongoose;
 
 export const OAUTH_PROVIDERS = ["google", "linkedin"] as const;
 export type OAuthProvider = (typeof OAUTH_PROVIDERS)[number];

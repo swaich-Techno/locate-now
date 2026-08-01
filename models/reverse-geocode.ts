@@ -1,10 +1,11 @@
-import {
+import mongoose, {
   type HydratedDocument,
   type Model,
   Schema,
   model,
-  models,
 } from "mongoose";
+
+const { models } = mongoose;
 
 export interface ReverseGeocodeCacheRecord {
   latitudeBucket: number;

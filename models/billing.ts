@@ -1,11 +1,17 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { type Model, Schema, model, models } from "mongoose";
+import mongoose, { type Model, type Schema as MongooseSchema } from "mongoose";
+
+const { Schema, model, models } = mongoose;
 
 const objectId = Schema.Types.ObjectId;
 const timestamps = { timestamps: true, versionKey: false } as const;
 type LooseModel = Model<any>;
 
-function registered(name: string, schema: Schema, collection?: string): LooseModel {
+function registered(
+  name: string,
+  schema: MongooseSchema,
+  collection?: string,
+): LooseModel {
   return (models[name] as LooseModel | undefined) ??
     model<any>(name, schema, collection);
 }
