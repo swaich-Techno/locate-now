@@ -1,110 +1,207 @@
 # Locate Now
 
-Locate Now is a consent-first live location and dispatch application built with Next.js, MongoDB, and Vercel.
+Locate Now is a consent-first B2B location-request and dispatch platform for
+motor carriers, private fleets, commercial truck and trailer repair, reefer
+repair, roadside assistance, towing and recovery, and fleet maintenance
+providers.
 
-It creates secure, expiring tracking links, collects foreground browser geolocation updates, shows the latest position in a tenant-scoped dispatch dashboard, and enforces subscription quotas on the server when a link is generated.
+An authenticated sender creates a private, expiring link. The driver or other
+recipient opens that link and must explicitly choose one-time or continuous
+foreground sharing before the browser requests geolocation permission. Locate
+Now is not intended for personal tracking, employee surveillance, stalking, or
+covert location collection.
 
-## Included
+## Current production-candidate behavior
 
-- Company registration with a 14-day / 10-request free trial
-- Password authentication with bcrypt and signed HTTP-only session cookies
-- Authenticator-app two-factor authentication with encrypted secrets,
-  replay protection, and one-time recovery codes
-- Enumeration-safe, single-use password reset links with session revocation
-- Explicitly linked Google and LinkedIn OpenID Connect sign-in
-- Company-admin, dispatcher, and Locate Now platform-admin roles
-- Cryptographically random tracking links stored as one-way hashes
-- On-device QR generation, native share-sheet support, and QR download
-- Continuous foreground geolocation with an offline queue
-- Five-second dispatch polling, six-decimal coordinates, and Google Maps links
-- Company-side coordinate copying and static-point sharing with native-share
-  and clipboard fallbacks
-- Automatic plan-based location retention
-- Team and branch limits enforced on server APIs
-- Starter, Business, Professional, and manual Enterprise plans
-- Full ISO country selection with localized paid launch pricing for India
-  (INR), Canada (CAD), and the United States (USD)
-- Test-mode checkout, coupons, add-ons, upgrade, scheduled downgrade, cancellation, reactivation, payment-failure/grace states, invoices, offline payments, manual subscriptions, usage adjustments, and billing analytics
-- Stripe and Razorpay provider abstractions with signed, idempotent webhook processing
-- Printable invoice pages and explicit tax-review notices
+- Business-only registration with eight supported industry categories.
+- Single-use work-email verification before business-review submission, trial
+  activation, billing, or operational workspace access.
+- Business verification draft, submission, manual review, approval, rejection,
+  request-more-information, suspension, and applicant appeal flows.
+- Scan-before-store PDF/JPEG/PNG verification evidence in private
+  S3-compatible storage, with server-proxied audited administrator download.
+- Operational APIs are restricted to verified, active companies.
+- An explicit free-trial activation step after verification. Registration does
+  **not** automatically start a trial.
+- One trial per matched verified business identity or trusted browser
+  installation, enforced by server-side keyed hashes and durable decisions,
+  with a reasoned company appeal and fail-closed platform review workflow.
+- A 14-day Free Trial with 10 location-request links after approval and
+  eligibility.
+- Central feature entitlements and server-side usage enforcement.
+- Request-pack add-ons are unavailable on both Free Trial and Starter. Default
+  add-on packs are limited to Business and Professional.
+- Currency and launch pricing for India (INR), Canada (CAD), and the United
+  States (USD), while registration accepts the full ISO country list.
+- Password login, linked Google and LinkedIn sign-in, authenticator-app 2FA,
+  one-time recovery codes, and enumeration-safe password reset.
+- Opaque 256-bit tracking tokens stored only as SHA-256 hashes.
+- Sender-only end, complete, expire, cancel, archive, and link-regeneration
+  transitions.
+- Persisted Location Stale/Recipient Offline states, denormalized latest
+  coordinates, server-side request search/status filtering, and cursor loading.
+- Recipient-controlled **Stop sharing from this device**, which stops the
+  browser and clears queued coordinates without closing the sender's service
+  request. Sharing can restart while the request remains valid.
+- One-time sharing and adaptive continuous sharing with an idempotent, bounded
+  IndexedDB retry queue.
+- Recipient localization in English, Spanish, Hindi, Punjabi, and French.
+- Latest-coordinate display, copying, safe Google Maps and satellite links,
+  static-point sharing, a separate manual coordinate-search pin, and optional
+  provider-backed approximate reverse geocoding with a TTL cache.
+- Stripe, Razorpay, and clearly marked test-payment gateways with signed,
+  idempotent webhook handling.
 
-## Important tracking limitation
+## Product and browser boundaries
 
-This is a web application. It provides live updates while the tracking page remains open in the foreground. Mobile operating systems may suspend browser GPS after the screen locks or the browser moves to the background. Guaranteed background tracking requires a native mobile application.
+Locate Now is a web application. Continuous updates are expected only while the
+tracking page is open in the foreground. Mobile operating systems can suspend
+browser GPS when the screen locks or the browser is backgrounded. Guaranteed
+background tracking requires a future native application.
+
+A secure cookie and a browser-storage recovery mirror identify a trusted
+installation. A browser cannot reliably prove that a clean browser profile or
+another browser is the same physical phone after all site data is erased. The
+trial service therefore combines the trusted installation with verified
+business, phone, registration, USDOT, representative, and domain signals. It
+does not claim perfect physical-device identity.
+
+The repository contains manual and FMCSA verification provider boundaries, but
+the FMCSA response adapter is intentionally not active until an approved data
+service and contract are configured. Verification submissions safely enter
+manual review. Private document upload, signed object-storage access,
+and malware scanning require the separately configured private providers;
+document orphan reconciliation/retention and an administrator download button
+remain launch work. Distributed rate limiting also remains a dependency.
+Production email delivery requires a verified Resend sender, while reverse
+geocoding stays unavailable until an approved provider is configured. See
+[Deployment](docs/DEPLOYMENT.md#launch-blockers-and-external-dependencies).
+
+## Stack
+
+- Next.js 16 App Router, React 19, and TypeScript
+- MongoDB with Mongoose
+- Vercel deployment and scheduled maintenance
+- Vitest and ESLint
+- Stripe, Razorpay, Resend, Google OIDC, and LinkedIn OIDC provider boundaries
+
+The architecture, trust boundaries, models, and transactions are described in
+[Architecture](docs/ARCHITECTURE.md).
 
 ## Local setup
 
 Requirements:
 
 - Node.js 20.11 or newer
-- MongoDB Atlas or another MongoDB deployment
+- npm
+- A MongoDB deployment that supports transactions
+
+```powershell
+Copy-Item .env.example .env.local
+npm install
+npm run billing:seed
+npm run dev
+```
+
+For macOS or Linux:
 
 ```bash
 cp .env.example .env.local
 npm install
+npm run billing:seed
 npm run dev
 ```
 
-On Windows PowerShell, copy `.env.example` to `.env.local` using File Explorer or:
-
-```powershell
-Copy-Item .env.example .env.local
-```
-
-Set at minimum:
+Set these values in `.env.local` before starting:
 
 ```dotenv
-MONGODB_URI=mongodb+srv://...
-MONGODB_DB_NAME=locate_now
-AUTH_SECRET=a-random-value-with-at-least-32-characters
-AUTH_RATE_LIMIT_SECRET=a-different-random-value-with-at-least-32-characters
-TWO_FACTOR_ENCRYPTION_SECRET=a-dedicated-random-value-with-at-least-32-characters
-TWO_FACTOR_RECOVERY_SECRET=another-dedicated-random-value-with-at-least-32-characters
-OAUTH_TRANSACTION_SECRET=a-different-random-value-with-at-least-32-characters
 NEXT_PUBLIC_APP_URL=http://localhost:3000
+MONGODB_URI=mongodb+srv://USER:PASSWORD@HOST/locate_now
+MONGODB_DB_NAME=locate_now
+AUTH_SECRET=replace-with-at-least-32-random-characters
+AUTH_RATE_LIMIT_SECRET=replace-with-another-32-plus-character-secret
+TRIAL_IDENTITY_HMAC_SECRET=replace-with-a-dedicated-32-plus-character-secret
+TWO_FACTOR_ENCRYPTION_SECRET=replace-with-a-dedicated-32-plus-character-secret
+TWO_FACTOR_RECOVERY_SECRET=replace-with-a-second-dedicated-32-plus-character-secret
+OAUTH_TRANSACTION_SECRET=replace-with-another-32-plus-character-secret
 BILLING_TEST_MODE=true
+CRON_SECRET=replace-with-a-random-secret
 ```
 
-Seed billing plans and prices:
+Use independent high-entropy values. Do not copy the example placeholders into
+a deployed environment. [Environment variables](docs/ENVIRONMENT_VARIABLES.md)
+documents every setting and its rotation impact.
 
-```bash
-npm run billing:seed
-```
+`npm run billing:seed` is idempotent. It creates or updates the plan catalog,
+regional prices, request packs, and the sample coupon. Add `-- --samples` only
+in a non-production database to create labeled sample billing records.
 
-Add `-- --samples` to create clearly labeled sample billing records for development.
+## First verified workflow
 
-## Google and LinkedIn sign-in
+1. Open `/signup`, select a supported business category, and create the company
+   administrator.
+2. Open the single-use link sent to the work email, or use
+   `/verify-email` to request a replacement. Password accounts cannot submit
+   business verification until `emailVerifiedAt` is set.
+3. Open `/dashboard/verification`, complete the available evidence, and submit
+   the application.
+4. Sign in as the platform administrator in a separate browser profile and
+   approve the application at `/admin/verifications`.
+5. Return to `/dashboard/verification` and select **Activate free trial**. The
+   server evaluates the verified identities and trusted installation before
+   creating the trial.
+6. Create a request from `/dashboard`, then open the one-time raw link on an
+   HTTPS-capable phone.
+7. On the recipient page, choose one-time or live sharing and grant precise
+   location only when the browser prompts.
 
-Social sign-in is credential-gated: the buttons become active only after the
-provider client ID/secret and `OAUTH_TRANSACTION_SECRET` are configured.
-Register each exact callback URL in the matching provider console:
+The new raw tracking link is shown only at creation or regeneration. Store or
+send it at that time; no API can retrieve it later.
+
+## Social sign-in
+
+Provider buttons are enabled only when the matching credentials and
+`OAUTH_TRANSACTION_SECRET` are configured. Register these exact callbacks:
 
 ```text
-https://locate-now.vercel.app/api/auth/oauth/google/callback
-https://locate-now.vercel.app/api/auth/oauth/linkedin/callback
+https://YOUR_DOMAIN/api/auth/oauth/google/callback
+https://YOUR_DOMAIN/api/auth/oauth/linkedin/callback
 ```
 
-Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `LINKEDIN_CLIENT_ID`, and
-`LINKEDIN_CLIENT_SECRET` in Vercel, then redeploy. Existing users first log in
-with their password and connect the provider under **Settings → Sign-in
-methods**. Locate Now never attaches a provider based only on a matching email;
-the connection requires a recent authenticated session and the same verified
-email address.
+An existing password user must explicitly link the provider from an
+authenticated session. Locate Now does not attach an identity from a matching
+email alone. Both password and social login still require the user's second
+factor when 2FA is enabled.
 
-## Account security and password reset
+## Password reset and 2FA
 
-Signed-in users can enroll an authenticator app at `/account/security`.
-Enrollment shows recovery codes once; store them outside the browser. Enabling
-or disabling 2FA revokes prior sessions, and an enabled account must complete
-the second factor after either password or social sign-in.
+Users manage authenticator-app 2FA at `/account/security`. Recovery codes are
+shown once, stored only as hashes, and accepted once. Enabling or disabling 2FA
+increments the user's session version and revokes older sessions.
 
-Password reset is available from `/forgot-password`. Production delivery uses
-Resend and requires both `RESEND_API_KEY` and
-`PASSWORD_RESET_EMAIL_FROM`. The sender must be on a verified domain.
+Password reset starts at `/forgot-password`. Production delivery requires
+`RESEND_API_KEY` and a verified `PASSWORD_RESET_EMAIL_FROM` sender.
 `NEXT_PUBLIC_APP_URL` is the only origin used to construct production reset
 links.
 
-## Quality gates
+Work-email verification uses the same Resend account and
+`EMAIL_VERIFICATION_EMAIL_FROM`, falling back to the password-reset or billing
+sender. The raw verification token stays in the URL fragment, is exchanged by a
+same-origin `POST`, expires after 60 minutes by default, and can be used once.
+
+## Commands
+
+```bash
+npm run dev
+npm run lint
+npm run typecheck
+npm test
+npm run build
+npm run start
+npm run billing:seed
+```
+
+Before a release, all four quality gates must pass:
 
 ```bash
 npm run lint
@@ -113,35 +210,36 @@ npm test
 npm run build
 ```
 
-## Quick end-to-end test
+Automated coverage is primarily unit and static contract coverage. A production
+release also requires database-backed integration, real-device, provider
+sandbox, accessibility, and security smoke testing. Follow
+[Testing](docs/TESTING.md).
 
-1. Open `/signup`, choose a country, and create a company account. Test India,
-   Canada, and the United States separately to verify INR, CAD, and USD.
-2. Confirm Billing shows `Free Trial`, 10 included requests, and test-payment mode.
-3. From `/dashboard`, create a tracking link.
-4. Open the link on a phone over HTTPS.
-5. Tap **Start live sharing**, allow precise location, and keep the page open.
-6. Return to the dashboard and confirm the map, reported coordinates, and
-   captured-time freshness update.
-7. Copy the coordinates, share the latest static Maps link, and confirm the
-   shared point matches the dashboard without exposing the driver tracking
-   token.
-8. Open Billing, choose a paid plan, and complete the clearly labeled simulated transaction.
-9. Sign in with `SUPER_ADMIN_EMAIL` and the one-time password represented by
-   `SUPER_ADMIN_PASSWORD_HASH` to provision the platform admin, then enroll 2FA
-   from **Login security**. The environment credential is not an alternate
-   password after the database account exists.
+## Deployment
 
-See [docs/TESTING.md](docs/TESTING.md) for the full checklist and [docs/billing/README.md](docs/billing/README.md) for payment-provider setup.
+The repository is linked to the Vercel project named `locate-now` and includes a
+daily maintenance schedule in `vercel.json`. Linking a local checkout does not
+prove that the current commit is deployed.
 
-## Vercel
+Follow [Deployment](docs/DEPLOYMENT.md) for MongoDB Atlas, Vercel, administrator
+bootstrap, email, OAuth, billing providers, indexes, rollback, and post-deploy
+checks. Keep `BILLING_TEST_MODE=true` until provider products, webhooks,
+tax/refund behavior, and lifecycle reconciliation pass their sandbox review.
 
-Create a new Vercel project from this repository and configure all required environment variables. The included `vercel.json` runs daily maintenance for expired tracking requests, scheduled subscription changes, renewal windows, and notification thresholds.
+## Documentation
 
-Keep `BILLING_TEST_MODE=true` until Stripe/Razorpay products, webhooks, tax behavior, policies, and the full provider lifecycle have been reviewed.
+- [Production upgrade plan](docs/PRODUCTION_UPGRADE_PLAN.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Business verification](docs/BUSINESS_VERIFICATION.md)
+- [Trial abuse prevention](docs/TRIAL_ABUSE_PREVENTION.md)
+- [Tracking lifecycle](docs/TRACKING_LIFECYCLE.md)
+- [Billing entitlements](docs/BILLING_ENTITLEMENTS.md)
+- [Security](docs/SECURITY.md)
+- [Deployment](docs/DEPLOYMENT.md)
+- [Environment variables](docs/ENVIRONMENT_VARIABLES.md)
+- [Testing](docs/TESTING.md)
+- [Billing provider setup](docs/billing/README.md)
 
-## Data model
-
-Every operational and billing record is scoped by `companyId`. Location usage is counted once when the server creates a secure link; drafts, GPS pings, retries, expired requests, and cancellations do not refund or add usage.
-
-MongoDB TTL indexes remove expired location pings. The maintenance route also expires stale request records and advances billing lifecycle state.
+Legal and consent pages are production-shaped placeholders, not legal advice.
+Qualified counsel must review them for each launch jurisdiction before
+commercial use.

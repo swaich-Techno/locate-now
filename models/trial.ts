@@ -33,6 +33,16 @@ export const TRIAL_DECISIONS = [
   "INELIGIBLE_UNVERIFIED",
 ] as const;
 
+export const TRIAL_APPEAL_STATUSES = [
+  "SUBMITTED",
+  "APPROVING",
+  "APPROVED",
+  "DENIED",
+] as const;
+
+export type TrialAppealStatus =
+  (typeof TRIAL_APPEAL_STATUSES)[number];
+
 export interface TrustedDeviceRecord {
   companyId?: Types.ObjectId | null;
   userId?: Types.ObjectId | null;
@@ -215,6 +225,10 @@ trialIdentitySchema.index(
 );
 trialIdentitySchema.index({ kind: 1, valueHash: 1, createdAt: -1 });
 trialIdentitySchema.index({ companyId: 1, createdAt: -1 });
+trialIdentitySchema.index(
+  { companyId: 1, decisionId: 1, kind: 1, valueHash: 1 },
+  { unique: true, name: "unique_trial_identity_per_decision" },
+);
 
 export interface TrialEligibilityDecisionRecord {
   companyId: Types.ObjectId;
@@ -296,6 +310,106 @@ trialEligibilityDecisionSchema.index({
   createdAt: -1,
 });
 
+export interface TrialAppealRecord {
+  companyId: Types.ObjectId;
+  decisionId: Types.ObjectId;
+  submittedById: Types.ObjectId;
+  appealReason: string;
+  status: TrialAppealStatus;
+  reviewReason?: string | null;
+  internalNotes?: string | null;
+  reviewedById?: Types.ObjectId | null;
+  approvalAttemptId?: Types.ObjectId | null;
+  approvalStartedAt?: Date | null;
+  reviewedAt?: Date | null;
+  approvedSubscriptionId?: Types.ObjectId | null;
+  lastActivationErrorCode?: string | null;
+  submittedAt: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const trialAppealSchema = new Schema<TrialAppealRecord>(
+  {
+    companyId: {
+      type: Schema.Types.ObjectId,
+      ref: "Company",
+      required: true,
+    },
+    decisionId: {
+      type: Schema.Types.ObjectId,
+      ref: "TrialEligibilityDecision",
+      required: true,
+    },
+    submittedById: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
+    appealReason: {
+      type: String,
+      required: true,
+      trim: true,
+      minlength: 40,
+      maxlength: 2_000,
+    },
+    status: {
+      type: String,
+      enum: TRIAL_APPEAL_STATUSES,
+      required: true,
+      default: "SUBMITTED",
+    },
+    reviewReason: {
+      type: String,
+      trim: true,
+      maxlength: 2_000,
+      default: null,
+    },
+    internalNotes: {
+      type: String,
+      trim: true,
+      select: false,
+      maxlength: 5_000,
+      default: null,
+    },
+    reviewedById: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    approvalAttemptId: {
+      type: Schema.Types.ObjectId,
+      select: false,
+      default: null,
+    },
+    approvalStartedAt: { type: Date, default: null },
+    reviewedAt: { type: Date, default: null },
+    approvedSubscriptionId: {
+      type: Schema.Types.ObjectId,
+      ref: "Subscription",
+      default: null,
+    },
+    lastActivationErrorCode: {
+      type: String,
+      select: false,
+      trim: true,
+      maxlength: 100,
+      default: null,
+    },
+    submittedAt: { type: Date, required: true, default: Date.now },
+  },
+  { timestamps: true, versionKey: false },
+);
+trialAppealSchema.index(
+  { companyId: 1 },
+  { unique: true, name: "unique_trial_appeal_company" },
+);
+trialAppealSchema.index(
+  { decisionId: 1 },
+  { unique: true, name: "unique_trial_appeal_decision" },
+);
+trialAppealSchema.index({ status: 1, submittedAt: 1, _id: 1 });
+
 export interface TrialRiskEventRecord {
   companyId?: Types.ObjectId | null;
   userId?: Types.ObjectId | null;
@@ -366,6 +480,14 @@ const trialRiskEventSchema = new Schema<TrialRiskEventRecord>(
 );
 trialRiskEventSchema.index({ companyId: 1, createdAt: -1 });
 trialRiskEventSchema.index({ type: 1, createdAt: -1 });
+trialRiskEventSchema.index(
+  { decisionId: 1, type: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { decisionId: { $type: "objectId" } },
+    name: "unique_trial_risk_decision_event",
+  },
+);
 
 export type TrustedDeviceDocument =
   HydratedDocument<TrustedDeviceRecord>;
@@ -373,6 +495,8 @@ export type TrialIdentityDocument =
   HydratedDocument<TrialIdentityRecord>;
 export type TrialEligibilityDecisionDocument =
   HydratedDocument<TrialEligibilityDecisionRecord>;
+export type TrialAppealDocument =
+  HydratedDocument<TrialAppealRecord>;
 export type TrialRiskEventDocument =
   HydratedDocument<TrialRiskEventRecord>;
 
@@ -392,6 +516,10 @@ export const TrialEligibilityDecision =
     "TrialEligibilityDecision",
     trialEligibilityDecisionSchema,
   );
+
+export const TrialAppeal =
+  (models.TrialAppeal as Model<TrialAppealRecord> | undefined) ??
+  model<TrialAppealRecord>("TrialAppeal", trialAppealSchema);
 
 export const TrialRiskEvent =
   (models.TrialRiskEvent as

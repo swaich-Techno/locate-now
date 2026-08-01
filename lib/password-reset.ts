@@ -24,6 +24,13 @@ type ResetUser = Pick<
   "_id" | "companyId" | "email" | "fullName" | "role"
 >;
 
+class PasswordResetConcurrencyError extends Error {
+  constructor() {
+    super("The password reset token was used concurrently.");
+    this.name = "PasswordResetConcurrencyError";
+  }
+}
+
 function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
@@ -178,7 +185,10 @@ export async function requestPasswordReset(input: {
     "/reset-password",
     configuredApplicationUrl(input.requestUrl),
   );
-  resetUrl.searchParams.set("token", token);
+  // Keep this bearer token out of HTTP requests, reverse-proxy logs,
+  // referrers, and server-rendered search parameters. The client scrubs the
+  // fragment before it renders the password form.
+  resetUrl.hash = new URLSearchParams({ token }).toString();
 
   let delivery: PasswordResetDelivery = "FAILED";
   try {
@@ -212,65 +222,94 @@ export async function confirmPasswordReset(input: {
   context: PasswordResetAuditContext;
 }): Promise<boolean> {
   const passwordHash = await hashPassword(input.password);
-  await dbConnect();
-
+  const database = await dbConnect();
   const now = new Date();
-  const reset = await PasswordResetToken.findOneAndUpdate(
-    {
-      tokenHash: tokenDigest(input.token),
-      consumedAt: null,
-      expiresAt: { $gt: now },
-    },
-    { $set: { consumedAt: now } },
-    { new: true },
-  );
+  const digest = tokenDigest(input.token);
+  let completedUser: ResetUser | null = null;
+  let rejectionReason = "INVALID_EXPIRED_OR_USED";
+  const transaction = await database.startSession();
+  try {
+    await transaction.withTransaction(async () => {
+      completedUser = null;
+      rejectionReason = "INVALID_EXPIRED_OR_USED";
 
-  if (!reset) {
+      const reset = await PasswordResetToken.findOne({
+        tokenHash: digest,
+        consumedAt: null,
+        expiresAt: { $gt: now },
+      }).session(transaction);
+      if (!reset) return;
+
+      const user = await User.findOneAndUpdate(
+        {
+          _id: reset.userId,
+          status: "ACTIVE",
+          sessionVersion: reset.sessionVersionAtIssue,
+        },
+        {
+          $set: {
+            passwordHash,
+            passwordChangedAt: now,
+            mustChangePassword: false,
+          },
+          $inc: { sessionVersion: 1 },
+        },
+        {
+          new: true,
+          runValidators: true,
+          session: transaction,
+        },
+      ).select("_id companyId email fullName role");
+      if (!user) {
+        rejectionReason = "ACCOUNT_UNAVAILABLE";
+        return;
+      }
+
+      const consumed = await PasswordResetToken.updateOne(
+        {
+          _id: reset._id,
+          tokenHash: digest,
+          consumedAt: null,
+          expiresAt: { $gt: now },
+        },
+        { $set: { consumedAt: now } },
+        { session: transaction },
+      );
+      if (consumed.modifiedCount !== 1) {
+        throw new PasswordResetConcurrencyError();
+      }
+
+      await PasswordResetToken.updateMany(
+        {
+          userId: user._id,
+          _id: { $ne: reset._id },
+          consumedAt: null,
+        },
+        { $set: { consumedAt: now } },
+        { session: transaction },
+      );
+      completedUser = user;
+    });
+  } catch (error) {
+    if (!(error instanceof PasswordResetConcurrencyError)) throw error;
+    completedUser = null;
+    rejectionReason = "CONCURRENTLY_USED";
+  } finally {
+    await transaction.endSession();
+  }
+
+  // Audits deliberately happen only after the transaction has committed or
+  // aborted, so audit availability cannot partially apply a password reset.
+  if (!completedUser) {
     await writePasswordResetAudit({
       context: input.context,
       action: "PASSWORD_RESET_REJECTED",
-      metadata: { reason: "INVALID_EXPIRED_OR_USED" },
+      metadata: { reason: rejectionReason },
     });
     return false;
   }
-
-  const user = await User.findOneAndUpdate(
-    {
-      _id: reset.userId,
-      status: "ACTIVE",
-      sessionVersion: reset.sessionVersionAtIssue,
-    },
-    {
-      $set: {
-        passwordHash,
-        passwordChangedAt: now,
-        mustChangePassword: false,
-      },
-      $inc: { sessionVersion: 1 },
-    },
-    { new: true, runValidators: true },
-  ).select("_id companyId email fullName role");
-
-  if (!user) {
-    await writePasswordResetAudit({
-      context: input.context,
-      action: "PASSWORD_RESET_REJECTED",
-      metadata: { reason: "ACCOUNT_UNAVAILABLE" },
-    });
-    return false;
-  }
-
-  await PasswordResetToken.updateMany(
-    {
-      userId: user._id,
-      _id: { $ne: reset._id },
-      consumedAt: null,
-    },
-    { $set: { consumedAt: now } },
-  );
-
   await writePasswordResetAudit({
-    user,
+    user: completedUser,
     context: input.context,
     action: "PASSWORD_RESET_COMPLETED",
     metadata: { sessionsRevoked: true },

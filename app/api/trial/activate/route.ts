@@ -93,7 +93,14 @@ export async function POST(request: Request) {
       requestIp: ipAddress,
       userAgent: getUserAgent(request),
     });
-    if (!result.decision.eligible) {
+    if (
+      !result.decision.eligible &&
+      !result.approvedByAppeal
+    ) {
+      const canAppeal = [
+        "BLOCKED_PREVIOUS_TRIAL",
+        "MANUAL_REVIEW",
+      ].includes(result.decision.decision);
       throw new HttpError(
         409,
         result.decision.requiresManualReview
@@ -103,6 +110,10 @@ export async function POST(request: Request) {
         {
           requiresManualReview:
             result.decision.requiresManualReview,
+          canAppeal,
+          appealUrl: canAppeal
+            ? "/dashboard/trial-review"
+            : undefined,
         },
       );
     }

@@ -2383,6 +2383,10 @@ export function AdminBillingClient({
             <ClipboardList size={18} aria-hidden="true" />
             Business verification
           </a>
+          <a href="/admin/trial-reviews" onClick={closeMobileNav}>
+            <AlertTriangle size={18} aria-hidden="true" />
+            Trial appeals
+          </a>
           <a href="/account/security" onClick={closeMobileNav}>
             <ShieldCheck size={18} aria-hidden="true" />
             Login security

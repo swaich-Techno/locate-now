@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   UserRoundCog,
 } from "lucide-react";
+import { NotificationPreferences } from "@/components/notification-preferences";
 import { WorkspaceFrame } from "@/components/workspace-frame";
 import {
   getActiveSession,
@@ -266,6 +267,8 @@ export default async function SettingsPage({
               are not editable from this screen.
             </p>
           </article>
+
+          <NotificationPreferences />
 
           <article className="wp-settings-card">
             <div className="wp-settings-heading">

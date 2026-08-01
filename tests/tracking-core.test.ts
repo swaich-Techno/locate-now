@@ -20,6 +20,7 @@ import {
   TRACKING_QUEUE_MAX_AGE_MS,
   TRACKING_QUEUE_MAX_EVENTS,
   pruneTrackingQueue,
+  trackingQueueScope,
 } from "../lib/tracking-queue";
 import {
   LocationPing,
@@ -87,6 +88,7 @@ describe("consent-safe tracking lifecycle", () => {
         capturedAt,
         source: "BROWSER_GEOLOCATION",
         clientEventId: "1a4cb31d-9e29-49c1-9e0a-fd682cec7377",
+        queuedOffline: true,
       },
     );
 
@@ -105,6 +107,7 @@ describe("consent-safe tracking lifecycle", () => {
           receivedAt,
           source: "BROWSER_GEOLOCATION",
           clientEventId: "1a4cb31d-9e29-49c1-9e0a-fd682cec7377",
+          queuedOffline: true,
         },
         "$latestLocation",
       ],
@@ -149,6 +152,15 @@ describe("consent-safe tracking lifecycle", () => {
           fields.clientEventId === 1 &&
           options.unique === true &&
           options.name === "unique_tracking_client_event",
+      ),
+    ).toBe(true);
+    expect(
+      TrackingRequest.schema.indexes().some(
+        ([fields, options]) =>
+          fields.companyId === 1 &&
+          fields.status === 1 &&
+          fields.lastLocationAt === 1 &&
+          options.name === "company_tracking_freshness",
       ),
     ).toBe(true);
   });
@@ -200,6 +212,7 @@ describe("consent-safe tracking lifecycle", () => {
   it("ends and archives requests only through sender lifecycle transitions", () => {
     const occurredAt = new Date("2026-07-29T13:00:00.000Z");
     expect(senderActionAllowedStatuses("END")).toContain("RECIPIENT_STOPPED");
+    expect(senderActionAllowedStatuses("END")).toContain("LINK_REPLACED");
     expect(senderActionFields("END", "sender-1", occurredAt)).toEqual({
       status: "ENDED_BY_SENDER",
       endedAt: occurredAt,
@@ -309,6 +322,16 @@ describe("adaptive tracking delivery", () => {
 });
 
 describe("offline delivery policy", () => {
+  it("isolates queued coordinates by regenerated token version", () => {
+    expect(trackingQueueScope("request-123", 1)).toBe(
+      "request-123:v1",
+    );
+    expect(trackingQueueScope("request-123", 2)).toBe(
+      "request-123:v2",
+    );
+    expect(() => trackingQueueScope("request-123", 0)).toThrow();
+  });
+
   it("queues only network, timeout, rate-limit, and temporary server failures", () => {
     expect(classifyTrackingDeliveryFailure()).toBe("RETRY");
     expect(classifyTrackingDeliveryFailure(408)).toBe("RETRY");

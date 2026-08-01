@@ -1,11 +1,19 @@
 import { Types, type ClientSession } from "mongoose";
-import { startTrialSubscription } from "@/lib/billing/service";
+import {
+  ensureBillingCatalog,
+  startTrialSubscription,
+} from "@/lib/billing/service";
 import { dbConnect } from "@/lib/db";
 import { HttpError, isMongoDuplicateKey } from "@/lib/http";
+import {
+  verifiedBusinessPhoneHash,
+  verifiedRepresentativePhoneHash,
+} from "@/lib/business/identity-claims";
 import {
   AuditLog,
   BusinessVerification,
   Subscription,
+  TrialAppeal,
   TrialEligibilityDecision,
   TrialIdentity,
   TrialRiskEvent,
@@ -14,7 +22,16 @@ import {
   type TrialIdentityKind,
   type TrustedDeviceDocument,
 } from "@/models";
+import {
+  decideTrialEligibilityFromSignals,
+  TRIAL_REUSE_MESSAGE,
+} from "./eligibility-policy";
 import { keyedTrialHash } from "./privacy";
+
+export {
+  decideTrialEligibilityFromSignals,
+  TRIAL_REUSE_MESSAGE,
+} from "./eligibility-policy";
 
 const STRONG_IDENTITY_KINDS = new Set<TrialIdentityKind>([
   "COMPANY",
@@ -24,9 +41,6 @@ const STRONG_IDENTITY_KINDS = new Set<TrialIdentityKind>([
   "REPRESENTATIVE_PHONE",
   "TRUSTED_DEVICE",
 ]);
-
-export const TRIAL_REUSE_MESSAGE =
-  "This business or device has already used a Locate Now free trial. Select a paid plan or contact support if you believe this is incorrect.";
 
 type IdentityCandidate = {
   kind: TrialIdentityKind;
@@ -64,17 +78,23 @@ function candidate(
   };
 }
 
-function uniqueKinds(
-  values: TrialIdentityKind[],
-): TrialIdentityKind[] {
-  return [...new Set(values)];
+function hashedCandidate(
+  kind: TrialIdentityKind,
+  valueHash: string | null | undefined,
+): IdentityCandidate | null {
+  if (!valueHash) return null;
+  return {
+    kind,
+    valueHash,
+    strong: STRONG_IDENTITY_KINDS.has(kind),
+  };
 }
 
 function candidatesForVerification(input: {
   companyId: string;
   trustedDeviceId: string;
-  businessPhone: string;
-  representativePhone: string;
+  businessPhoneHash: string;
+  representativePhoneHash: string;
   usdotNumber?: string | null;
   registrationNumber?: string | null;
   registrationCountry: string;
@@ -90,11 +110,14 @@ function candidatesForVerification(input: {
     : null;
   return [
     candidate("COMPANY", input.companyId),
-    candidate("BUSINESS_PHONE", input.businessPhone),
+    hashedCandidate("BUSINESS_PHONE", input.businessPhoneHash),
     candidate("USDOT", input.usdotNumber),
     candidate("BUSINESS_REGISTRATION", registrationKey),
     candidate("COMPANY_DOMAIN", input.companyDomain),
-    candidate("REPRESENTATIVE_PHONE", input.representativePhone),
+    hashedCandidate(
+      "REPRESENTATIVE_PHONE",
+      input.representativePhoneHash,
+    ),
     candidate("TRUSTED_DEVICE", input.trustedDeviceId),
   ].filter((value): value is IdentityCandidate => value !== null);
 }
@@ -103,7 +126,7 @@ async function evaluateCurrentMatches(input: {
   companyId: string;
   device: TrustedDeviceDocument;
   candidates: IdentityCandidate[];
-  requestIpHash: string;
+  requestIpHash?: string | null;
   session?: ClientSession;
 }): Promise<TrialEligibilityEvaluation> {
   const hashes = input.candidates.map((item) => item.valueHash);
@@ -136,58 +159,25 @@ async function evaluateCurrentMatches(input: {
     fingerprintMatched = Boolean(await query);
   }
 
-  const ipQuery = TrustedDevice.exists({
-    _id: { $ne: input.device._id },
-    companyId: { $ne: input.companyId },
-    trustStatus: "TRUSTED",
-    recentIpHashes: input.requestIpHash,
-  });
-  if (input.session) ipQuery.session(input.session);
-  const ipMatched = Boolean(await ipQuery);
-
-  if (strongMatches.length > 0 || (domainMatched && fingerprintMatched)) {
-    return {
-      eligible: false,
-      riskScore: 100,
-      matchedPreviousTrial: true,
-      matchedSignals: uniqueKinds([
-        ...strongMatches.map((item) => item.kind),
-        ...(domainMatched ? (["COMPANY_DOMAIN"] as const) : []),
-        ...(fingerprintMatched ? (["TRUSTED_DEVICE"] as const) : []),
-      ]),
-      decision: "BLOCKED_PREVIOUS_TRIAL",
-      decisionReason: TRIAL_REUSE_MESSAGE,
-      requiresManualReview: false,
-      candidates: input.candidates,
-    };
-  }
-
-  if (fingerprintMatched || (domainMatched && ipMatched)) {
-    return {
-      eligible: false,
-      riskScore: fingerprintMatched ? 55 : 40,
-      matchedPreviousTrial: false,
-      matchedSignals: uniqueKinds([
-        ...(domainMatched ? (["COMPANY_DOMAIN"] as const) : []),
-        ...(fingerprintMatched ? (["TRUSTED_DEVICE"] as const) : []),
-      ]),
-      decision: "MANUAL_REVIEW",
-      decisionReason:
-        "This trial request needs manual review because privacy-preserving supporting signals overlap a previous trial.",
-      requiresManualReview: true,
-      candidates: input.candidates,
-    };
+  let ipMatched = false;
+  if (input.requestIpHash) {
+    const ipQuery = TrustedDevice.exists({
+      _id: { $ne: input.device._id },
+      companyId: { $ne: input.companyId },
+      trustStatus: "TRUSTED",
+      recentIpHashes: input.requestIpHash,
+    });
+    if (input.session) ipQuery.session(input.session);
+    ipMatched = Boolean(await ipQuery);
   }
 
   return {
-    eligible: true,
-    riskScore: domainMatched ? 25 : ipMatched ? 10 : 0,
-    matchedPreviousTrial: false,
-    matchedSignals: domainMatched ? ["COMPANY_DOMAIN"] : [],
-    decision: "ELIGIBLE",
-    decisionReason:
-      "No confirmed previous-trial identity matched this verified business and trusted installation.",
-    requiresManualReview: false,
+    ...decideTrialEligibilityFromSignals({
+      strongMatchedSignals: strongMatches.map((item) => item.kind),
+      domainMatched,
+      fingerprintMatched,
+      ipMatched,
+    }),
     candidates: input.candidates,
   };
 }
@@ -197,13 +187,14 @@ export async function evaluateTrialEligibility(input: {
   userId: string;
   trustedDeviceId: string;
   requestIp: string;
+  ignoreIpSignal?: boolean;
   session?: ClientSession;
 }): Promise<TrialEligibilityEvaluation> {
   await dbConnect();
   const verificationQuery = BusinessVerification.findOne({
     companyId: input.companyId,
   }).select(
-    "+normalizedBusinessPhone +normalizedAuthorizedRepresentativePhone +normalizedUsdotNumber +normalizedStateBusinessRegistrationNumber +verifiedCompanyDomain",
+    "+verifiedBusinessPhoneHash +verifiedRepresentativePhoneHash +normalizedUsdotNumber +normalizedStateBusinessRegistrationNumber +verifiedCompanyDomain",
   );
   const deviceQuery = TrustedDevice.findById(
     input.trustedDeviceId,
@@ -243,9 +234,14 @@ export async function evaluateTrialEligibility(input: {
   const candidates = candidatesForVerification({
     companyId: input.companyId,
     trustedDeviceId: device._id.toString(),
-    businessPhone: verification.normalizedBusinessPhone,
-    representativePhone:
-      verification.normalizedAuthorizedRepresentativePhone,
+    businessPhoneHash:
+      verification.verifiedBusinessPhoneHash ??
+      verifiedBusinessPhoneHash(verification.businessPhone),
+    representativePhoneHash:
+      verification.verifiedRepresentativePhoneHash ??
+      verifiedRepresentativePhoneHash(
+        verification.authorizedRepresentativePhone,
+      ),
     usdotNumber: verification.normalizedUsdotNumber,
     registrationNumber:
       verification.normalizedStateBusinessRegistrationNumber,
@@ -258,7 +254,9 @@ export async function evaluateTrialEligibility(input: {
     companyId: input.companyId,
     device,
     candidates,
-    requestIpHash: keyedTrialHash("request-ip", input.requestIp),
+    requestIpHash: input.ignoreIpSignal
+      ? null
+      : keyedTrialHash("request-ip", input.requestIp),
     session: input.session,
   });
 }
@@ -363,7 +361,42 @@ export async function activateVerifiedCompanyTrial(input: {
       "A valid trial-activation idempotency key is required.",
     );
   }
-  await dbConnect();
+  const connection = await dbConnect();
+
+  const existingAppeal = await TrialAppeal.findOne({
+    companyId: input.companyId,
+  }).lean();
+  if (existingAppeal) {
+    const [appealedDecision, appealedSubscription] = await Promise.all([
+      TrialEligibilityDecision.findById(existingAppeal.decisionId),
+      Subscription.findOne({
+        companyId: input.companyId,
+        trialStart: { $type: "date" },
+      }),
+    ]);
+    if (!appealedDecision) {
+      throw new HttpError(
+        409,
+        "TRIAL_APPEAL_DECISION_MISSING",
+        "The trial appeal cannot be processed. Contact Locate Now support.",
+      );
+    }
+    if (
+      existingAppeal.status === "APPROVED" &&
+      appealedSubscription
+    ) {
+      return {
+        decision: appealedDecision,
+        subscription: appealedSubscription,
+        approvedByAppeal: true,
+      };
+    }
+    return {
+      decision: appealedDecision,
+      subscription: null,
+      approvedByAppeal: false,
+    };
+  }
 
   let decision = await TrialEligibilityDecision.findOne({
     companyId: input.companyId,
@@ -374,6 +407,13 @@ export async function activateVerifiedCompanyTrial(input: {
       companyId: input.companyId,
       eligible: true,
     }).sort({ createdAt: 1 });
+  }
+  if (!decision) {
+    decision = await TrialEligibilityDecision.findOne({
+      companyId: input.companyId,
+      eligible: false,
+      decision: { $in: ["BLOCKED_PREVIOUS_TRIAL", "MANUAL_REVIEW"] },
+    }).sort({ createdAt: -1 });
   }
   if (!decision) {
     try {
@@ -395,58 +435,144 @@ export async function activateVerifiedCompanyTrial(input: {
     }
   }
 
-  await TrialRiskEvent.create({
-    companyId: input.companyId,
-    userId: input.userId,
-    trustedDeviceId: input.trustedDeviceId,
-    decisionId: decision._id,
-    type: `TRIAL_${decision.decision}`,
-    severity: decision.eligible
-      ? "INFO"
-      : decision.requiresManualReview
-        ? "WARNING"
-        : "HIGH",
-    signalTypes: decision.matchedSignals,
-    ipHash: keyedTrialHash("request-ip", input.requestIp),
-    metadata: {
-      riskScore: decision.riskScore,
-      matchedPreviousTrial: decision.matchedPreviousTrial,
-    },
-  });
-
   if (!decision.eligible) {
-    return { decision, subscription: null };
+    await TrialRiskEvent.findOneAndUpdate(
+      {
+        decisionId: decision._id,
+        type: `TRIAL_${decision.decision}`,
+      },
+      {
+        $setOnInsert: {
+          companyId: input.companyId,
+          userId: input.userId,
+          trustedDeviceId: input.trustedDeviceId,
+          decisionId: decision._id,
+          type: `TRIAL_${decision.decision}`,
+          severity: decision.requiresManualReview ? "WARNING" : "HIGH",
+          signalTypes: decision.matchedSignals,
+          ipHash: keyedTrialHash("request-ip", input.requestIp),
+          metadata: {
+            riskScore: decision.riskScore,
+            matchedPreviousTrial: decision.matchedPreviousTrial,
+          },
+        },
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true },
+    );
+    return {
+      decision,
+      subscription: null,
+      approvedByAppeal: false,
+    };
   }
 
-  const subscription = await startTrialSubscription(
-    input.companyId,
-    input.userId,
-  );
-  await TrialIdentity.updateMany(
-    {
-      companyId: input.companyId,
-      decisionId: decision._id,
-      subscriptionId: null,
-    },
-    { $set: { subscriptionId: subscription._id } },
-  );
-  await AuditLog.create({
-    companyId: input.companyId,
-    actorId: input.userId,
-    actorRole: "COMPANY_ADMIN",
-    action: "TRIAL_ELIGIBILITY_DECIDED",
-    entityType: "TrialEligibilityDecision",
-    entityId: decision._id.toString(),
-    ipAddress: null,
-    userAgent: input.userAgent,
-    metadata: {
-      eligible: true,
-      riskScore: decision.riskScore,
-      matchedSignals: decision.matchedSignals,
-    },
-  }).catch(() => undefined);
+  await ensureBillingCatalog();
+  await TrialRiskEvent.init();
+  let subscription = null;
+  const transaction = await connection.startSession();
+  try {
+    await transaction.withTransaction(async () => {
+      const currentDecision = await TrialEligibilityDecision.findOne({
+        _id: decision._id,
+        companyId: input.companyId,
+        eligible: true,
+      }).session(transaction);
+      if (!currentDecision) {
+        throw new HttpError(
+          409,
+          "TRIAL_DECISION_CHANGED",
+          "Trial eligibility changed before activation. Refresh and try again.",
+        );
+      }
+      const existingSubscription = await Subscription.findOne({
+        companyId: input.companyId,
+        trialStart: { $type: "date" },
+      }).session(transaction);
+      if (existingSubscription) {
+        subscription = existingSubscription;
+        return;
+      }
 
-  return { decision, subscription };
+      await TrialRiskEvent.findOneAndUpdate(
+        {
+          decisionId: currentDecision._id,
+          type: `TRIAL_${currentDecision.decision}`,
+        },
+        {
+          $setOnInsert: {
+            companyId: input.companyId,
+            userId: input.userId,
+            trustedDeviceId: input.trustedDeviceId,
+            decisionId: currentDecision._id,
+            type: `TRIAL_${currentDecision.decision}`,
+            severity: "INFO",
+            signalTypes: currentDecision.matchedSignals,
+            ipHash: keyedTrialHash("request-ip", input.requestIp),
+            metadata: {
+              riskScore: currentDecision.riskScore,
+              matchedPreviousTrial: currentDecision.matchedPreviousTrial,
+            },
+          },
+        },
+        {
+          upsert: true,
+          new: true,
+          setDefaultsOnInsert: true,
+          session: transaction,
+        },
+      );
+      subscription = await startTrialSubscription(
+        input.companyId,
+        input.userId,
+        transaction,
+      );
+      await TrialIdentity.updateMany(
+        {
+          companyId: input.companyId,
+          decisionId: currentDecision._id,
+          subscriptionId: null,
+        },
+        { $set: { subscriptionId: subscription._id } },
+        { session: transaction },
+      );
+      await AuditLog.create(
+        [
+          {
+            companyId: input.companyId,
+            actorId: input.userId,
+            actorRole: "COMPANY_ADMIN",
+            action: "TRIAL_ELIGIBILITY_DECIDED",
+            entityType: "TrialEligibilityDecision",
+            entityId: currentDecision._id.toString(),
+            ipAddress: null,
+            userAgent: input.userAgent,
+            metadata: {
+              eligible: true,
+              riskScore: currentDecision.riskScore,
+              matchedSignals: currentDecision.matchedSignals,
+            },
+          },
+        ],
+        { session: transaction },
+      );
+    });
+  } finally {
+    await transaction.endSession();
+  }
+
+  if (!subscription) {
+    throw new HttpError(
+      503,
+      "TRIAL_ACTIVATION_FAILED",
+      "The trial could not be activated atomically. Please try again.",
+    );
+  }
+
+  return {
+    decision,
+    subscription,
+    approvedByAppeal: false,
+  };
 }
 
 export async function companyHasActivatedTrial(

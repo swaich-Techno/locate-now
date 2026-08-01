@@ -11,6 +11,8 @@ import {
   RefreshCw,
   Send,
   ShieldAlert,
+  Trash2,
+  UploadCloud,
 } from "lucide-react";
 import {
   useMemo,
@@ -19,6 +21,11 @@ import {
 } from "react";
 import type { CompanyVerificationView } from "@/lib/business/service";
 import { BUSINESS_TYPE_LABELS } from "@/lib/business/types";
+import {
+  VERIFICATION_DOCUMENT_TYPE_LABELS,
+  VERIFICATION_DOCUMENT_TYPES,
+  type VerificationDocumentType,
+} from "@/lib/business/verification-documents";
 
 type ApiEnvelope<T> = {
   ok: boolean;
@@ -104,6 +111,9 @@ export function VerificationClient({
     initialDraft(initialVerification),
   );
   const [appealReason, setAppealReason] = useState("");
+  const [documentType, setDocumentType] =
+    useState<VerificationDocumentType>("BUSINESS_REGISTRATION");
+  const [documentFile, setDocumentFile] = useState<File | null>(null);
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState<{
     tone: "success" | "error";
@@ -160,6 +170,83 @@ export function VerificationClient({
           error instanceof Error
             ? error.message
             : "Verification details could not be saved.",
+      });
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function uploadDocument(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || !documentFile) return;
+    const form = event.currentTarget;
+    setBusy("document-upload");
+    setMessage(null);
+    try {
+      const body = new FormData();
+      body.set("documentType", documentType);
+      body.set("file", documentFile);
+      const response = await fetch("/api/verification/documents", {
+        method: "POST",
+        body,
+      });
+      const payload =
+        (await response.json()) as ApiEnvelope<CompanyVerificationView>;
+      if (!response.ok || !payload.ok || !payload.data) {
+        throw new Error(
+          payload.error?.message ??
+            "The supporting document could not be uploaded.",
+        );
+      }
+      setVerification(payload.data);
+      setDocumentFile(null);
+      form.reset();
+      setDocumentType("BUSINESS_REGISTRATION");
+      setMessage({
+        tone: "success",
+        text: "The document passed its security scan and was attached privately.",
+      });
+    } catch (error) {
+      setMessage({
+        tone: "error",
+        text:
+          error instanceof Error
+            ? error.message
+            : "The supporting document could not be uploaded.",
+      });
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function deleteDocument(documentId: string) {
+    if (
+      busy ||
+      !window.confirm(
+        "Remove this private document? This cannot be undone.",
+      )
+    ) {
+      return;
+    }
+    setBusy(`document-delete:${documentId}`);
+    setMessage(null);
+    try {
+      const next = await request<CompanyVerificationView>(
+        `/api/verification/documents/${encodeURIComponent(documentId)}`,
+        { method: "DELETE" },
+      );
+      setVerification(next);
+      setMessage({
+        tone: "success",
+        text: "The private document was removed.",
+      });
+    } catch (error) {
+      setMessage({
+        tone: "error",
+        text:
+          error instanceof Error
+            ? error.message
+            : "The supporting document could not be removed.",
       });
     } finally {
       setBusy("");
@@ -401,24 +488,117 @@ export function VerificationClient({
           {verification.documents.length > 0 && (
             <ul className="verification-document-list">
               {verification.documents.map((document, index) => (
-                <li key={`${document.documentType}-${index}`}>
+                <li
+                  key={
+                    document.id ??
+                    `${document.documentType}-${document.uploadedAt}-${index}`
+                  }
+                >
                   <FileLock2 aria-hidden="true" size={16} />
                   <span>
-                    <strong>{document.documentType}</strong>
+                    <strong>
+                      {VERIFICATION_DOCUMENT_TYPE_LABELS[
+                        document.documentType as VerificationDocumentType
+                      ] ?? document.documentType}
+                    </strong>
                     <small>
                       Added{" "}
                       {new Date(
                         document.uploadedAt,
                       ).toLocaleDateString()}
+                      {document.scanStatus
+                        ? ` · ${statusLabel(document.scanStatus)}`
+                        : " · Legacy file requires replacement"}
                     </small>
                   </span>
+                  {verification.canEdit &&
+                    canManage &&
+                    document.id && (
+                      <button
+                        aria-label="Remove supporting document"
+                        className="verification-document-delete"
+                        disabled={Boolean(busy)}
+                        onClick={() => {
+                          if (document.id) {
+                            void deleteDocument(document.id);
+                          }
+                        }}
+                        type="button"
+                      >
+                        {busy ===
+                        `document-delete:${document.id}` ? (
+                          <LoaderCircle
+                            aria-hidden="true"
+                            className="is-spinning"
+                            size={15}
+                          />
+                        ) : (
+                          <Trash2 aria-hidden="true" size={15} />
+                        )}
+                      </button>
+                    )}
                 </li>
               ))}
             </ul>
           )}
+          {verification.canEdit && canManage && (
+            <form
+              className="verification-document-upload"
+              onSubmit={uploadDocument}
+            >
+              <label>
+                <span>Document category</span>
+                <select
+                  disabled={Boolean(busy)}
+                  onChange={(event) =>
+                    setDocumentType(
+                      event.target.value as VerificationDocumentType,
+                    )
+                  }
+                  value={documentType}
+                >
+                  {VERIFICATION_DOCUMENT_TYPES.map((value) => (
+                    <option key={value} value={value}>
+                      {VERIFICATION_DOCUMENT_TYPE_LABELS[value]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                <span>PDF, JPEG, or PNG</span>
+                <input
+                  accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                  disabled={Boolean(busy)}
+                  onChange={(event) =>
+                    setDocumentFile(event.target.files?.[0] ?? null)
+                  }
+                  required
+                  type="file"
+                />
+              </label>
+              <button
+                className="secondary-action compact"
+                disabled={Boolean(busy) || !documentFile}
+                type="submit"
+              >
+                {busy === "document-upload" ? (
+                  <LoaderCircle
+                    aria-hidden="true"
+                    className="is-spinning"
+                    size={16}
+                  />
+                ) : (
+                  <UploadCloud aria-hidden="true" size={16} />
+                )}
+                Scan and attach
+              </button>
+            </form>
+          )}
           <p className="verification-helper">
-            Files stay private. Object keys and encrypted storage metadata
-            are never returned to this page.
+            Files stay private and are malware-scanned before storage.
+            Original filenames, object keys, storage credentials, and scan
+            tokens are never returned to this page. The default file limit
+            is 5 MB.
           </p>
         </article>
       </div>

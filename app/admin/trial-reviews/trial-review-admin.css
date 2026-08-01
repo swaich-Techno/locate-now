@@ -1,0 +1,470 @@
+.trial-review-content {
+  width: min(1500px, calc(100% - clamp(40px, 6vw, 88px)));
+  display: grid;
+  gap: 18px;
+  padding: 24px 0 54px;
+  margin-inline: auto;
+}
+
+.trial-review-summary,
+.trial-review-filters,
+.trial-review-queue,
+.trial-review-detail {
+  background: var(--admin-surface);
+  border: 1px solid var(--admin-line);
+  border-radius: 12px;
+}
+
+.trial-review-summary {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 28px;
+  padding: 22px;
+}
+
+.trial-review-summary h2,
+.trial-review-queue h2,
+.trial-review-detail h2 {
+  margin: 2px 0 0;
+  font-size: 1.35rem;
+  letter-spacing: -0.035em;
+}
+
+.trial-review-summary p:last-child {
+  max-width: 700px;
+  margin: 6px 0 0;
+  color: var(--admin-muted);
+  font-size: 0.75rem;
+  line-height: 1.6;
+}
+
+.trial-review-summary dl {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(78px, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.trial-review-summary dl > div {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  background: var(--admin-surface-soft);
+  border: 1px solid var(--admin-line);
+  border-radius: 9px;
+}
+
+.trial-review-summary dt,
+.trial-review-columns dt {
+  color: var(--admin-faint);
+  font-size: 0.55rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.trial-review-summary dd,
+.trial-review-columns dd {
+  margin: 0;
+  font-size: 0.76rem;
+  font-weight: 750;
+  overflow-wrap: anywhere;
+}
+
+.trial-review-filters {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 15px 18px;
+}
+
+.trial-review-filters label {
+  display: grid;
+  gap: 6px;
+  color: var(--admin-muted);
+  font-size: 0.65rem;
+  font-weight: 750;
+}
+
+.trial-review-filters select {
+  min-width: 210px;
+  min-height: 44px;
+  padding: 0 34px 0 12px;
+  color: var(--admin-ink);
+  background: #fff;
+  border: 1px solid var(--admin-line-strong);
+  border-radius: 9px;
+  font: inherit;
+}
+
+.trial-review-filters select:focus-visible,
+.trial-review-controls textarea:focus-visible {
+  border-color: var(--admin-primary);
+  outline: 0;
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.13);
+}
+
+.trial-review-filters > span {
+  color: var(--admin-muted);
+  font-size: 0.72rem;
+}
+
+.trial-review-layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 0.78fr) minmax(0, 1.5fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.trial-review-queue {
+  position: sticky;
+  top: 92px;
+  overflow: hidden;
+}
+
+.trial-review-queue > header,
+.trial-review-queue > footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--admin-line);
+}
+
+.trial-review-queue > footer {
+  border-top: 1px solid var(--admin-line);
+  border-bottom: 0;
+}
+
+.trial-review-queue > footer span {
+  color: var(--admin-muted);
+  font-size: 0.67rem;
+}
+
+.trial-review-list {
+  display: grid;
+  max-height: calc(100dvh - 270px);
+  overflow-y: auto;
+}
+
+.trial-review-list > button {
+  width: 100%;
+  display: grid;
+  gap: 5px;
+  padding: 13px 15px;
+  color: var(--admin-ink);
+  text-align: left;
+  background: #fff;
+  border: 0;
+  border-bottom: 1px solid var(--admin-line);
+  transition:
+    background 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.trial-review-list > button:hover,
+.trial-review-list > button:focus-visible,
+.trial-review-list > button.is-selected {
+  background: var(--admin-primary-soft);
+}
+
+.trial-review-list > button:focus-visible {
+  outline: 2px solid var(--admin-primary);
+  outline-offset: -3px;
+}
+
+.trial-review-list > button > span:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.trial-review-list strong {
+  font-size: 0.76rem;
+}
+
+.trial-review-list span:nth-child(2),
+.trial-review-list small {
+  color: var(--admin-muted);
+  font-size: 0.66rem;
+  line-height: 1.45;
+}
+
+.trial-review-list i,
+.trial-review-status {
+  padding: 4px 7px;
+  color: #854d0e;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 999px;
+  font-size: 0.55rem;
+  font-style: normal;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.trial-review-list i.is-approved,
+.trial-review-status.is-approved {
+  color: var(--admin-success);
+  background: var(--admin-success-soft);
+  border-color: #bbf7d0;
+}
+
+.trial-review-list i.is-denied,
+.trial-review-status.is-denied {
+  color: var(--admin-danger);
+  background: var(--admin-danger-soft);
+  border-color: #fecaca;
+}
+
+.trial-review-detail {
+  min-height: 560px;
+  padding: 22px;
+}
+
+.trial-review-detail-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--admin-line);
+}
+
+.trial-review-detail-heading p:last-child {
+  margin: 5px 0 0;
+  color: var(--admin-muted);
+  font-size: 0.7rem;
+}
+
+.trial-review-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  padding-block: 20px;
+}
+
+.trial-review-columns > section {
+  min-width: 0;
+  padding: 16px;
+  background: var(--admin-surface-soft);
+  border: 1px solid var(--admin-line);
+  border-radius: 10px;
+}
+
+.trial-review-detail h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 12px;
+  font-size: 0.8rem;
+}
+
+.trial-review-columns dl {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.trial-review-columns dl > div {
+  display: grid;
+  grid-template-columns: 116px 1fr;
+  gap: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--admin-line);
+}
+
+.trial-review-columns p,
+.trial-review-appeal-copy p,
+.trial-review-unsafe p,
+.trial-review-audit p {
+  color: var(--admin-muted);
+  font-size: 0.7rem;
+  line-height: 1.6;
+}
+
+.trial-review-appeal-copy,
+.trial-review-unsafe,
+.trial-review-controls,
+.trial-review-audit {
+  padding: 16px;
+  margin-top: 14px;
+  border: 1px solid var(--admin-line);
+  border-radius: 10px;
+}
+
+.trial-review-unsafe {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--admin-danger);
+  background: var(--admin-danger-soft);
+  border-color: #fecaca;
+}
+
+.trial-review-unsafe svg {
+  flex: 0 0 auto;
+}
+
+.trial-review-unsafe strong {
+  font-size: 0.76rem;
+}
+
+.trial-review-unsafe p {
+  margin: 3px 0 0;
+}
+
+.trial-review-controls {
+  display: grid;
+  gap: 12px;
+}
+
+.trial-review-controls label {
+  display: grid;
+  gap: 7px;
+}
+
+.trial-review-controls label > span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.7rem;
+  font-weight: 750;
+}
+
+.trial-review-controls textarea {
+  width: 100%;
+  min-height: 104px;
+  padding: 11px 12px;
+  resize: vertical;
+  color: var(--admin-ink);
+  background: #fff;
+  border: 1px solid var(--admin-line-strong);
+  border-radius: 9px;
+  font: inherit;
+  font-size: 0.74rem;
+  line-height: 1.55;
+}
+
+.trial-review-controls > .ln-admin-button {
+  width: fit-content;
+}
+
+.trial-review-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+}
+
+.trial-review-audit ol {
+  display: grid;
+  gap: 12px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.trial-review-audit li {
+  display: grid;
+  grid-template-columns: 10px 1fr;
+  gap: 9px;
+}
+
+.trial-review-audit li > i {
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  background: var(--admin-primary);
+  border-radius: 999px;
+}
+
+.trial-review-audit li > div {
+  display: grid;
+  gap: 2px;
+}
+
+.trial-review-audit strong {
+  font-size: 0.7rem;
+}
+
+.trial-review-audit span,
+.trial-review-audit small {
+  color: var(--admin-muted);
+  font-size: 0.63rem;
+  line-height: 1.5;
+}
+
+.trial-review-empty {
+  min-height: 180px;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 7px;
+  padding: 24px;
+  color: var(--admin-muted);
+  text-align: center;
+}
+
+.trial-review-empty strong {
+  color: var(--admin-ink);
+  font-size: 0.76rem;
+}
+
+.trial-review-empty span {
+  font-size: 0.67rem;
+}
+
+@media (max-width: 1100px) {
+  .trial-review-summary {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .trial-review-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .trial-review-queue {
+    position: static;
+  }
+
+  .trial-review-list {
+    max-height: 360px;
+  }
+}
+
+@media (max-width: 720px) {
+  .trial-review-content {
+    width: calc(100% - 28px);
+  }
+
+  .trial-review-summary dl,
+  .trial-review-columns {
+    grid-template-columns: 1fr;
+  }
+
+  .trial-review-summary dl {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .trial-review-filters,
+  .trial-review-detail-heading,
+  .trial-review-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .trial-review-filters select,
+  .trial-review-actions .ln-admin-button {
+    width: 100%;
+  }
+
+  .trial-review-detail {
+    padding: 17px;
+  }
+}

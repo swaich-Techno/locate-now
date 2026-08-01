@@ -56,10 +56,14 @@ export async function POST(request: Request) {
       ),
     ]);
     const user = await authenticateCredentials(input.email, input.password);
-    const redirectTo = roleAwarePostLoginPath(
+    const intendedDestination = roleAwarePostLoginPath(
       user.role,
       input.next ?? null,
     );
+    const redirectTo =
+      user.role !== "SUPER_ADMIN" && !user.emailVerifiedAt
+        ? `/verify-email?next=${encodeURIComponent(intendedDestination)}`
+        : intendedDestination;
 
     if (user.twoFactorEnabled) {
       const challengeToken = await createTwoFactorChallenge(

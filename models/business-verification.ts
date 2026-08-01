@@ -30,10 +30,28 @@ export const BUSINESS_VERIFICATION_METHODS = [
   "FMCSA",
 ] as const;
 
+export const VERIFICATION_DOCUMENT_SCAN_STATUSES = [
+  "PENDING",
+  "CLEAN",
+  "INFECTED",
+  "SCAN_FAILED",
+  "DELETING",
+] as const;
+
+export type VerificationDocumentScanStatus =
+  (typeof VERIFICATION_DOCUMENT_SCAN_STATUSES)[number];
+
 export interface VerificationDocumentRecord {
+  documentId?: string;
   objectKey: string;
-  encryptedMetadata: string;
+  encryptedMetadata?: string | null;
   documentType: string;
+  mimeType?: string | null;
+  sizeBytes?: number | null;
+  scanStatus?: VerificationDocumentScanStatus | null;
+  scanProvider?: string | null;
+  scanReferenceHash?: string | null;
+  scannedAt?: Date | null;
   uploadedAt: Date;
 }
 
@@ -46,6 +64,7 @@ export interface BusinessVerificationRecord {
   businessEmail: string;
   businessPhone: string;
   normalizedBusinessPhone: string;
+  verifiedBusinessPhoneHash?: string | null;
   website?: string | null;
   publicBusinessProfile?: string | null;
   registeredBusinessAddress: string;
@@ -71,6 +90,7 @@ export interface BusinessVerificationRecord {
   authorizedRepresentativeJobTitle: string;
   authorizedRepresentativePhone: string;
   normalizedAuthorizedRepresentativePhone: string;
+  verifiedRepresentativePhoneHash?: string | null;
   authorityConfirmed: boolean;
   authorityConfirmedAt: Date;
   verifiedCompanyDomain?: string | null;
@@ -94,17 +114,23 @@ export interface BusinessVerificationRecord {
 
 const verificationDocumentSchema = new Schema<VerificationDocumentRecord>(
   {
+    documentId: {
+      type: String,
+      trim: true,
+      maxlength: 64,
+    },
     objectKey: {
       type: String,
       required: true,
       trim: true,
+      select: false,
       maxlength: 500,
     },
     encryptedMetadata: {
       type: String,
-      required: true,
       select: false,
       maxlength: 4_096,
+      default: null,
     },
     documentType: {
       type: String,
@@ -112,6 +138,37 @@ const verificationDocumentSchema = new Schema<VerificationDocumentRecord>(
       trim: true,
       maxlength: 80,
     },
+    mimeType: {
+      type: String,
+      trim: true,
+      maxlength: 100,
+      default: null,
+    },
+    sizeBytes: {
+      type: Number,
+      min: 1,
+      max: 10 * 1_024 * 1_024,
+      default: null,
+    },
+    scanStatus: {
+      type: String,
+      enum: VERIFICATION_DOCUMENT_SCAN_STATUSES,
+      default: "PENDING",
+    },
+    scanProvider: {
+      type: String,
+      trim: true,
+      maxlength: 80,
+      default: null,
+    },
+    scanReferenceHash: {
+      type: String,
+      trim: true,
+      select: false,
+      maxlength: 64,
+      default: null,
+    },
+    scannedAt: { type: Date, default: null },
     uploadedAt: { type: Date, required: true, default: Date.now },
   },
   { _id: false },
@@ -164,6 +221,14 @@ const businessVerificationSchema =
         required: true,
         select: false,
         maxlength: 20,
+      },
+      verifiedBusinessPhoneHash: {
+        type: String,
+        trim: true,
+        select: false,
+        minlength: 64,
+        maxlength: 64,
+        default: null,
       },
       website: { type: String, trim: true, maxlength: 500, default: null },
       publicBusinessProfile: {
@@ -290,6 +355,14 @@ const businessVerificationSchema =
         select: false,
         maxlength: 20,
       },
+      verifiedRepresentativePhoneHash: {
+        type: String,
+        trim: true,
+        select: false,
+        minlength: 64,
+        maxlength: 64,
+        default: null,
+      },
       authorityConfirmed: {
         type: Boolean,
         required: true,
@@ -395,7 +468,11 @@ businessVerificationSchema.index({
   verificationStatus: 1,
 });
 businessVerificationSchema.index({
-  normalizedBusinessPhone: 1,
+  verifiedBusinessPhoneHash: 1,
+  verificationStatus: 1,
+});
+businessVerificationSchema.index({
+  verifiedRepresentativePhoneHash: 1,
   verificationStatus: 1,
 });
 

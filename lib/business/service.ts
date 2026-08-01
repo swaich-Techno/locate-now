@@ -1,4 +1,5 @@
 import { Types, type ClientSession } from "mongoose";
+import { dbConnect } from "../db";
 import { HttpError } from "../http";
 import {
   BusinessVerification,
@@ -26,6 +27,12 @@ import {
   isMotorCarrierBusiness,
   type BusinessType,
 } from "./types";
+import {
+  releaseReservedBusinessIdentityClaims,
+  reserveBusinessIdentityClaims,
+  verifiedBusinessPhoneHash,
+  verifiedRepresentativePhoneHash,
+} from "./identity-claims";
 
 export interface BusinessVerificationDraftInput {
   companyId: Types.ObjectId;
@@ -86,8 +93,12 @@ export type AdminVerificationAction =
   (typeof ADMIN_VERIFICATION_ACTIONS)[number];
 
 export interface VerificationDocumentSummary {
+  id?: string;
   documentType: string;
   uploadedAt: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  scanStatus?: string;
 }
 
 export interface CompanyVerificationView {
@@ -187,7 +198,21 @@ function documentSummaries(value: unknown): VerificationDocumentSummary[] {
     const documentType = stringValue(row.documentType);
     const uploadedAt = dateValue(row.uploadedAt);
     if (!documentType || !uploadedAt) return [];
-    return [{ documentType, uploadedAt }];
+    const documentId = stringValue(row.documentId);
+    const mimeType = stringValue(row.mimeType);
+    const sizeBytes =
+      typeof row.sizeBytes === "number" ? row.sizeBytes : undefined;
+    const scanStatus = stringValue(row.scanStatus);
+    return [
+      {
+        documentType,
+        uploadedAt,
+        ...(documentId ? { id: documentId } : {}),
+        ...(mimeType ? { mimeType } : {}),
+        ...(sizeBytes ? { sizeBytes } : {}),
+        ...(scanStatus ? { scanStatus } : {}),
+      },
+    ];
   });
 }
 
@@ -317,8 +342,9 @@ async function writeVerificationAudit(input: {
   action: string;
   beforeStatus?: BusinessVerificationStatus;
   metadata?: Record<string, unknown>;
+  session?: ClientSession;
 }): Promise<void> {
-  await AuditLog.create({
+  const record = {
     companyId: input.verification.companyId,
     actorId: input.actor.id,
     actorEmail: input.actor.email,
@@ -335,7 +361,12 @@ async function writeVerificationAudit(input: {
       status: input.verification.verificationStatus,
       ...(input.metadata ?? {}),
     },
-  });
+  };
+  if (input.session) {
+    await AuditLog.create([record], { session: input.session });
+    return;
+  }
+  await AuditLog.create(record);
 }
 
 async function findVerificationForCompany(
@@ -344,8 +375,6 @@ async function findVerificationForCompany(
 ): Promise<BusinessVerificationDocument> {
   let query = BusinessVerification.findOne({ companyId }).select(
     [
-      "+normalizedBusinessPhone",
-      "+normalizedAuthorizedRepresentativePhone",
       "+normalizedUsdotNumber",
       "+normalizedMcNumber",
       "+normalizedMxNumber",
@@ -472,61 +501,6 @@ export async function updateBusinessVerificationDraft(
   );
 }
 
-async function assertNoConflictingVerification(
-  verification: BusinessVerificationDocument,
-): Promise<void> {
-  const strongMatches: Record<string, string>[] = [];
-  if (verification.normalizedUsdotNumber) {
-    strongMatches.push({
-      normalizedUsdotNumber: verification.normalizedUsdotNumber,
-    });
-  }
-  if (verification.normalizedStateBusinessRegistrationNumber) {
-    strongMatches.push({
-      normalizedStateBusinessRegistrationNumber:
-        verification.normalizedStateBusinessRegistrationNumber,
-    });
-  }
-
-  if (
-    strongMatches.length > 0 &&
-    (await BusinessVerification.exists({
-      _id: { $ne: verification._id },
-      verificationStatus: {
-        $in: [
-          "SUBMITTED",
-          "AUTOMATIC_REVIEW",
-          "MANUAL_REVIEW",
-          "VERIFIED",
-          "SUSPENDED",
-        ],
-      },
-      $or: strongMatches,
-    }))
-  ) {
-    throw new HttpError(
-      409,
-      "BUSINESS_REGISTRATION_IN_USE",
-      "These business registration details are already associated with another verification. Contact support if this is incorrect.",
-    );
-  }
-
-  if (
-    verification.normalizedBusinessPhone &&
-    (await BusinessVerification.exists({
-      _id: { $ne: verification._id },
-      verificationStatus: { $in: ["VERIFIED", "SUSPENDED"] },
-      normalizedBusinessPhone: verification.normalizedBusinessPhone,
-    }))
-  ) {
-    throw new HttpError(
-      409,
-      "VERIFIED_PHONE_IN_USE",
-      "This verified business phone is already associated with another Locate Now business. Contact support if this is incorrect.",
-    );
-  }
-}
-
 function assertVerificationSubmissionComplete(
   verification: BusinessVerificationDocument,
 ): void {
@@ -560,6 +534,18 @@ function assertVerificationSubmissionComplete(
       "Repair and roadside businesses require a registration number plus a website or public business profile.",
     );
   }
+  if (
+    !isMotorCarrierBusiness(verification.businessType) &&
+    !verification.verificationDocuments.some(
+      (document) => document.scanStatus === "CLEAN",
+    )
+  ) {
+    throw new HttpError(
+      422,
+      "CLEAN_SUPPORTING_DOCUMENT_REQUIRED",
+      "Repair, roadside, towing, and maintenance businesses must attach at least one supporting document that passes the security scan.",
+    );
+  }
 }
 
 function providerResultRecord(
@@ -577,46 +563,270 @@ function providerResultRecord(
   };
 }
 
+const PRIVATE_VERIFICATION_IDENTITY_FIELDS = [
+  "+normalizedUsdotNumber",
+  "+normalizedMcNumber",
+  "+normalizedMxNumber",
+  "+normalizedFfNumber",
+  "+normalizedStateBusinessRegistrationNumber",
+  "+verifiedBusinessPhoneHash",
+  "+verifiedRepresentativePhoneHash",
+  "+verifiedCompanyDomain",
+  "+internalNotes",
+  "+verificationResult",
+].join(" ");
+
+function verifiedPhoneHashFields(
+  verification: Pick<
+    BusinessVerificationDocument,
+    "businessPhone" | "authorizedRepresentativePhone"
+  >,
+) {
+  return {
+    verifiedBusinessPhoneHash: verifiedBusinessPhoneHash(
+      verification.businessPhone,
+    ),
+    verifiedRepresentativePhoneHash:
+      verifiedRepresentativePhoneHash(
+        verification.authorizedRepresentativePhone,
+      ),
+  };
+}
+
+async function applyAutomaticVerificationResult(input: {
+  verificationId: string;
+  submittedAt: Date;
+  result: BusinessVerificationResult;
+  actor: VerificationActor;
+}): Promise<BusinessVerificationDocument> {
+  const connection = await dbConnect();
+  const session = await connection.startSession();
+  const committed: { verification: BusinessVerificationDocument | null } = {
+    verification: null,
+  };
+
+  try {
+    await session.withTransaction(async () => {
+      const current = await BusinessVerification.findById(
+        input.verificationId,
+      )
+        .select(PRIVATE_VERIFICATION_IDENTITY_FIELDS)
+        .session(session);
+      if (!current) {
+        throw new HttpError(
+          404,
+          "BUSINESS_VERIFICATION_NOT_FOUND",
+          "Business verification was not found.",
+        );
+      }
+
+      if (
+        current.verificationStatus !== "SUBMITTED" ||
+        current.submittedAt?.getTime() !== input.submittedAt.getTime()
+      ) {
+        committed.verification = current;
+        return;
+      }
+
+      const occurredAt = new Date();
+      if (input.result.status === "VERIFIED") {
+        await reserveBusinessIdentityClaims({
+          verification: current,
+          includeVerifiedPhones: true,
+          claimState: "VERIFIED",
+          occurredAt,
+          session,
+        });
+      } else if (input.result.status === "REJECTED") {
+        await releaseReservedBusinessIdentityClaims({
+          verificationId: current._id,
+          session,
+        });
+      }
+
+      const statusFields: Record<string, unknown> = {
+        verificationMethod: input.result.provider,
+        verificationStatus: input.result.status,
+        verificationRiskScore: Math.max(
+          0,
+          Math.min(100, input.result.riskScore),
+        ),
+        verificationResult: providerResultRecord(input.result),
+        rejectionReason:
+          input.result.status === "REJECTED"
+            ? input.result.reason
+            : null,
+        reviewMessage:
+          input.result.status === "REJECTED"
+            ? input.result.reason
+            : input.result.status === "MANUAL_REVIEW"
+              ? "Your submission is in the Locate Now manual review queue."
+              : "Your business is verified. You may now activate an eligible trial or paid plan.",
+        ...(input.result.status === "VERIFIED"
+          ? verifiedPhoneHashFields(current)
+          : {}),
+      };
+      const updated = await BusinessVerification.findOneAndUpdate(
+        {
+          _id: current._id,
+          verificationStatus: "SUBMITTED",
+          submittedAt: input.submittedAt,
+        },
+        { $set: statusFields },
+        { new: true, session },
+      ).select(PRIVATE_VERIFICATION_IDENTITY_FIELDS);
+      if (!updated) {
+        throw new HttpError(
+          409,
+          "VERIFICATION_STATE_CHANGED",
+          "The verification changed while the provider result was being applied.",
+        );
+      }
+
+      if (input.result.status === "VERIFIED") {
+        const companyUpdate = await Company.updateOne(
+          { _id: updated.companyId },
+          { $set: { onboardingComplete: true } },
+          { session },
+        );
+        if (companyUpdate.matchedCount !== 1) {
+          throw new HttpError(
+            409,
+            "COMPANY_NOT_FOUND",
+            "The company record is unavailable for verification.",
+          );
+        }
+      }
+      await writeVerificationAudit({
+        verification: updated,
+        actor: input.actor,
+        action: `BUSINESS_VERIFICATION_${input.result.status}`,
+        beforeStatus: "SUBMITTED",
+        metadata: {
+          provider: input.result.provider,
+          matchedFieldCount: input.result.matchedFields.length,
+          mismatchedFieldCount: input.result.mismatchedFields.length,
+        },
+        session,
+      });
+      committed.verification = updated;
+    });
+  } finally {
+    await session.endSession();
+  }
+
+  if (!committed.verification) {
+    throw new HttpError(
+      409,
+      "VERIFICATION_STATE_CHANGED",
+      "The verification changed while the provider result was being applied.",
+    );
+  }
+  return committed.verification;
+}
+
 export async function submitBusinessVerification(
   companyId: string,
   actor: VerificationActor,
 ): Promise<CompanyVerificationView> {
-  const verification = await findVerificationForCompany(companyId, true);
-  if (verification.verificationStatus !== "DRAFT") {
+  const connection = await dbConnect();
+  const session = await connection.startSession();
+  const submitted: {
+    verification: BusinessVerificationDocument | null;
+    submittedAt: Date | null;
+  } = { verification: null, submittedAt: null };
+
+  try {
+    await session.withTransaction(async () => {
+      const verification = await BusinessVerification.findOne({
+        companyId,
+      })
+        .select(PRIVATE_VERIFICATION_IDENTITY_FIELDS)
+        .session(session);
+      if (!verification) {
+        throw new HttpError(
+          404,
+          "BUSINESS_VERIFICATION_NOT_FOUND",
+          "Business verification was not found.",
+        );
+      }
+      if (verification.verificationStatus !== "DRAFT") {
+        throw new HttpError(
+          409,
+          "VERIFICATION_ALREADY_SUBMITTED",
+          "This verification is not awaiting submission.",
+        );
+      }
+      assertVerificationSubmissionComplete(verification);
+
+      const submittedAt = new Date();
+      await reserveBusinessIdentityClaims({
+        verification,
+        includeVerifiedPhones: false,
+        claimState: "RESERVED",
+        occurredAt: submittedAt,
+        session,
+      });
+      const updated = await BusinessVerification.findOneAndUpdate(
+        {
+          _id: verification._id,
+          companyId,
+          verificationStatus: "DRAFT",
+        },
+        {
+          $set: {
+            verificationStatus: "SUBMITTED",
+            submittedAt,
+            rejectionReason: null,
+            reviewMessage: null,
+          },
+        },
+        { new: true, session },
+      ).select(PRIVATE_VERIFICATION_IDENTITY_FIELDS);
+      if (!updated) {
+        throw new HttpError(
+          409,
+          "VERIFICATION_STATE_CHANGED",
+          "The verification changed before it could be submitted.",
+        );
+      }
+      await writeVerificationAudit({
+        verification: updated,
+        actor,
+        action: "BUSINESS_VERIFICATION_SUBMITTED",
+        beforeStatus: "DRAFT",
+        session,
+      });
+      submitted.verification = updated;
+      submitted.submittedAt = submittedAt;
+    });
+  } finally {
+    await session.endSession();
+  }
+
+  const submittedVerification = submitted.verification;
+  const submittedAt = submitted.submittedAt;
+  if (!submittedVerification || !submittedAt) {
     throw new HttpError(
       409,
-      "VERIFICATION_ALREADY_SUBMITTED",
-      "This verification is not awaiting submission.",
+      "VERIFICATION_STATE_CHANGED",
+      "The verification changed before it could be submitted.",
     );
   }
-  assertVerificationSubmissionComplete(verification);
-  await assertNoConflictingVerification(verification);
-
-  const beforeStatus = verification.verificationStatus;
-  verification.verificationStatus = "SUBMITTED";
-  verification.submittedAt = new Date();
-  verification.rejectionReason = null;
-  verification.reviewMessage = null;
-  await verification.save();
-  await writeVerificationAudit({
-    verification,
-    actor,
-    action: "BUSINESS_VERIFICATION_SUBMITTED",
-    beforeStatus,
-  });
 
   let result: BusinessVerificationResult;
   try {
     result = await configuredBusinessVerificationProvider().verify({
-      country: verification.country,
-      businessType: verification.businessType,
-      legalBusinessName: verification.legalBusinessName,
-      dbaName: verification.dbaName,
-      normalizedUsdotNumber: verification.normalizedUsdotNumber,
-      normalizedMcNumber: verification.normalizedMcNumber,
-      normalizedMxNumber: verification.normalizedMxNumber,
-      normalizedFfNumber: verification.normalizedFfNumber,
-      stateOrProvince: verification.stateOrProvince,
+      country: submittedVerification.country,
+      businessType: submittedVerification.businessType,
+      legalBusinessName: submittedVerification.legalBusinessName,
+      dbaName: submittedVerification.dbaName,
+      normalizedUsdotNumber:
+        submittedVerification.normalizedUsdotNumber,
+      normalizedMcNumber: submittedVerification.normalizedMcNumber,
+      normalizedMxNumber: submittedVerification.normalizedMxNumber,
+      normalizedFfNumber: submittedVerification.normalizedFfNumber,
+      stateOrProvince: submittedVerification.stateOrProvince,
     });
   } catch {
     result = {
@@ -630,39 +840,39 @@ export async function submitBusinessVerification(
     };
   }
 
-  verification.verificationMethod = result.provider;
-  verification.verificationStatus = result.status;
-  verification.verificationRiskScore = Math.max(
-    0,
-    Math.min(100, result.riskScore),
-  );
-  verification.verificationResult = providerResultRecord(result);
-  if (result.status === "REJECTED") {
-    verification.rejectionReason = result.reason;
-    verification.reviewMessage = result.reason;
-  } else if (result.status === "MANUAL_REVIEW") {
-    verification.reviewMessage =
-      "Your submission is in the Locate Now manual review queue.";
+  let verification: BusinessVerificationDocument;
+  try {
+    verification = await applyAutomaticVerificationResult({
+      verificationId: submittedVerification._id.toString(),
+      submittedAt,
+      result,
+      actor,
+    });
+  } catch (error) {
+    if (
+      !(error instanceof HttpError) ||
+      error.code !== "BUSINESS_IDENTITY_IN_USE" ||
+      result.status !== "VERIFIED"
+    ) {
+      throw error;
+    }
+    verification = await applyAutomaticVerificationResult({
+      verificationId: submittedVerification._id.toString(),
+      submittedAt,
+      result: {
+        provider: result.provider,
+        status: "MANUAL_REVIEW",
+        riskScore: Math.max(50, result.riskScore),
+        matchedFields: [],
+        mismatchedFields: ["protected_business_identity"],
+        reason:
+          "A protected business identity requires manual conflict review.",
+        providerReference: result.providerReference,
+      },
+      actor,
+    });
   }
-  await verification.save();
-  await writeVerificationAudit({
-    verification,
-    actor,
-    action: `BUSINESS_VERIFICATION_${result.status}`,
-    beforeStatus: "SUBMITTED",
-    metadata: {
-      provider: result.provider,
-      matchedFieldCount: result.matchedFields.length,
-      mismatchedFieldCount: result.mismatchedFields.length,
-    },
-  });
 
-  if (verification.verificationStatus === "VERIFIED") {
-    await Company.updateOne(
-      { _id: verification.companyId },
-      { $set: { onboardingComplete: true } },
-    );
-  }
   return serializeCompanyVerification(
     verification.toObject() as VerificationSerializationInput,
   );
@@ -710,105 +920,173 @@ export async function reviewBusinessVerification(input: {
   internalNotes?: string;
   actor: VerificationActor;
 }): Promise<AdminVerificationView> {
-  const verification = await BusinessVerification.findById(
-    input.verificationId,
-  ).select(
-    [
-      "+internalNotes",
-      "+verificationResult",
-      "+normalizedBusinessPhone",
-      "+normalizedAuthorizedRepresentativePhone",
-      "+normalizedUsdotNumber",
-      "+normalizedMcNumber",
-      "+normalizedMxNumber",
-      "+normalizedFfNumber",
-      "+normalizedStateBusinessRegistrationNumber",
-      "+verifiedCompanyDomain",
-    ].join(" "),
-  );
-  if (!verification) {
-    throw new HttpError(
-      404,
-      "BUSINESS_VERIFICATION_NOT_FOUND",
-      "Business verification was not found.",
-    );
+  const connection = await dbConnect();
+  const session = await connection.startSession();
+  const committed: { verification: BusinessVerificationDocument | null } = {
+    verification: null,
+  };
+
+  try {
+    await session.withTransaction(async () => {
+      const verification = await BusinessVerification.findById(
+        input.verificationId,
+      )
+        .select(PRIVATE_VERIFICATION_IDENTITY_FIELDS)
+        .session(session);
+      if (!verification) {
+        throw new HttpError(
+          404,
+          "BUSINESS_VERIFICATION_NOT_FOUND",
+          "Business verification was not found.",
+        );
+      }
+      if (
+        !canApplyAdminVerificationAction(
+          verification.verificationStatus,
+          input.action,
+        )
+      ) {
+        throw new HttpError(
+          409,
+          "INVALID_VERIFICATION_TRANSITION",
+          `${input.action.replaceAll("_", " ").toLowerCase()} is not available from ${verification.verificationStatus.replaceAll("_", " ").toLowerCase()}.`,
+        );
+      }
+      if (
+        ["REJECT", "REQUEST_MORE_INFORMATION", "SUSPEND"].includes(
+          input.action,
+        ) &&
+        !input.reason?.trim()
+      ) {
+        throw new HttpError(
+          422,
+          "VERIFICATION_REASON_REQUIRED",
+          "Enter a clear reason for this action.",
+        );
+      }
+
+      const beforeStatus = verification.verificationStatus;
+      const occurredAt = new Date();
+      const fields: Record<string, unknown> = {};
+      if (input.internalNotes !== undefined) {
+        fields.internalNotes = cleanOptionalInput(input.internalNotes);
+      }
+
+      let nextStatus = beforeStatus;
+      if (input.action === "APPROVE") {
+        assertVerificationSubmissionComplete(verification);
+        await reserveBusinessIdentityClaims({
+          verification,
+          includeVerifiedPhones: true,
+          claimState: "VERIFIED",
+          occurredAt,
+          session,
+        });
+        nextStatus = "VERIFIED";
+        Object.assign(fields, {
+          verificationStatus: nextStatus,
+          rejectionReason: null,
+          reviewMessage:
+            "Your business is verified. You may now activate an eligible trial or paid plan.",
+          ...verifiedPhoneHashFields(verification),
+        });
+      } else if (input.action === "REJECT") {
+        await releaseReservedBusinessIdentityClaims({
+          verificationId: verification._id,
+          session,
+        });
+        nextStatus = "REJECTED";
+        Object.assign(fields, {
+          verificationStatus: nextStatus,
+          rejectionReason: input.reason!.trim(),
+          reviewMessage: input.reason!.trim(),
+        });
+      } else if (input.action === "REQUEST_MORE_INFORMATION") {
+        await releaseReservedBusinessIdentityClaims({
+          verificationId: verification._id,
+          session,
+        });
+        nextStatus = "DRAFT";
+        Object.assign(fields, {
+          verificationStatus: nextStatus,
+          rejectionReason: null,
+          reviewMessage: input.reason!.trim(),
+        });
+      } else if (input.action === "SUSPEND") {
+        nextStatus = "SUSPENDED";
+        Object.assign(fields, {
+          verificationStatus: nextStatus,
+          reviewMessage: input.reason!.trim(),
+        });
+      }
+
+      if (input.action !== "SAVE_NOTES") {
+        fields.reviewedBy = new Types.ObjectId(input.actor.id);
+        fields.reviewedAt = occurredAt;
+      }
+      const updated = await BusinessVerification.findOneAndUpdate(
+        {
+          _id: verification._id,
+          verificationStatus: beforeStatus,
+        },
+        { $set: fields },
+        { new: true, session },
+      ).select(PRIVATE_VERIFICATION_IDENTITY_FIELDS);
+      if (!updated) {
+        throw new HttpError(
+          409,
+          "VERIFICATION_STATE_CHANGED",
+          "The verification changed before the review action was applied.",
+        );
+      }
+
+      if (input.action !== "SAVE_NOTES") {
+        const companyUpdate = await Company.updateOne(
+          { _id: updated.companyId },
+          {
+            $set: {
+              onboardingComplete: nextStatus === "VERIFIED",
+            },
+          },
+          { session },
+        );
+        if (companyUpdate.matchedCount !== 1) {
+          throw new HttpError(
+            409,
+            "COMPANY_NOT_FOUND",
+            "The company record is unavailable for verification.",
+          );
+        }
+      }
+      await writeVerificationAudit({
+        verification: updated,
+        actor: input.actor,
+        action:
+          input.action === "SAVE_NOTES"
+            ? "BUSINESS_VERIFICATION_INTERNAL_NOTES_UPDATED"
+            : `BUSINESS_VERIFICATION_${input.action}`,
+        beforeStatus,
+        metadata: {
+          reasonProvided: Boolean(input.reason?.trim()),
+          internalNotesUpdated: input.internalNotes !== undefined,
+        },
+        session,
+      });
+      committed.verification = updated;
+    });
+  } finally {
+    await session.endSession();
   }
-  if (
-    !canApplyAdminVerificationAction(
-      verification.verificationStatus,
-      input.action,
-    )
-  ) {
+
+  if (!committed.verification) {
     throw new HttpError(
       409,
-      "INVALID_VERIFICATION_TRANSITION",
-      `${input.action.replaceAll("_", " ").toLowerCase()} is not available from ${verification.verificationStatus.replaceAll("_", " ").toLowerCase()}.`,
+      "VERIFICATION_STATE_CHANGED",
+      "The verification changed before the review action was applied.",
     );
   }
-  if (
-    ["REJECT", "REQUEST_MORE_INFORMATION", "SUSPEND"].includes(
-      input.action,
-    ) &&
-    !input.reason?.trim()
-  ) {
-    throw new HttpError(
-      422,
-      "VERIFICATION_REASON_REQUIRED",
-      "Enter a clear reason for this action.",
-    );
-  }
-
-  const beforeStatus = verification.verificationStatus;
-  if (input.internalNotes !== undefined) {
-    verification.internalNotes = cleanOptionalInput(input.internalNotes);
-  }
-  if (input.action === "APPROVE") {
-    verification.verificationStatus = "VERIFIED";
-    verification.rejectionReason = null;
-    verification.reviewMessage =
-      "Your business is verified. You may now activate an eligible trial or paid plan.";
-  } else if (input.action === "REJECT") {
-    verification.verificationStatus = "REJECTED";
-    verification.rejectionReason = input.reason!.trim();
-    verification.reviewMessage = input.reason!.trim();
-  } else if (input.action === "REQUEST_MORE_INFORMATION") {
-    verification.verificationStatus = "DRAFT";
-    verification.rejectionReason = null;
-    verification.reviewMessage = input.reason!.trim();
-  } else if (input.action === "SUSPEND") {
-    verification.verificationStatus = "SUSPENDED";
-    verification.reviewMessage = input.reason!.trim();
-  }
-
-  if (input.action !== "SAVE_NOTES") {
-    verification.reviewedBy = new Types.ObjectId(input.actor.id);
-    verification.reviewedAt = new Date();
-  }
-  await verification.save();
-  await Company.updateOne(
-    { _id: verification.companyId },
-    {
-      $set: {
-        onboardingComplete:
-          verification.verificationStatus === "VERIFIED",
-      },
-    },
-  );
-  await writeVerificationAudit({
-    verification,
-    actor: input.actor,
-    action:
-      input.action === "SAVE_NOTES"
-        ? "BUSINESS_VERIFICATION_INTERNAL_NOTES_UPDATED"
-        : `BUSINESS_VERIFICATION_${input.action}`,
-    beforeStatus,
-    metadata: {
-      reasonProvided: Boolean(input.reason?.trim()),
-      internalNotesUpdated: input.internalNotes !== undefined,
-    },
-  });
   return serializeAdminVerification(
-    verification.toObject() as VerificationSerializationInput,
+    committed.verification.toObject() as VerificationSerializationInput,
   );
 }
 

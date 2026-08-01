@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   addDays,
@@ -456,6 +457,44 @@ describe("Locate Now subscription and billing model", () => {
           options.unique === true,
       ),
     ).toBe(true);
+  });
+
+  it("serializes payment completion and deduplicates every financial artifact", () => {
+    expect(Payment.schema.path("status")?.options.enum).toContain(
+      "PROCESSING",
+    );
+    for (const [model, indexName] of [
+      [Invoice, "unique_invoice_payment"],
+      [CouponRedemption, "unique_coupon_redemption_payment"],
+      [PurchasedAddOn, "unique_purchased_add_on_payment"],
+      [SubscriptionChange, "unique_subscription_change_payment"],
+    ] as const) {
+      expect(
+        model.schema.indexes().some(
+          ([fields, options]) =>
+            fields.paymentId === 1 &&
+            options.unique === true &&
+            options.name === indexName,
+        ),
+      ).toBe(true);
+    }
+
+    const service = readFileSync(
+      new URL("../lib/billing/service.ts", import.meta.url),
+      "utf8",
+    );
+    const webhooks = readFileSync(
+      new URL("../lib/billing/webhooks.ts", import.meta.url),
+      "utf8",
+    );
+    expect(service).toContain('status: "PROCESSING"');
+    expect(service).toContain("processingLeaseId: leaseId");
+    expect(service).toContain("withTransaction");
+    expect(service).toContain(
+      '!["COMPLETED", "REFUNDED", "CANCELLED"].includes(payment.status)',
+    );
+    expect(webhooks).toContain("providerEventContext");
+    expect(webhooks).toContain("providerEvent,");
   });
 
   it("hard-blocks add-ons for Free Trial and Starter subscriptions", () => {

@@ -11,20 +11,7 @@ export const metadata: Metadata = {
   referrer: "no-referrer",
 };
 
-type ResetPasswordPageProps = {
-  searchParams: Promise<{ token?: string | string[] }>;
-};
-
-function firstQueryValue(value: string | string[] | undefined): string {
-  return (Array.isArray(value) ? value[0] : value)?.trim() ?? "";
-}
-
-export default async function ResetPasswordPage({
-  searchParams,
-}: ResetPasswordPageProps) {
-  const query = await searchParams;
-  const token = firstQueryValue(query.token);
-
+export default function ResetPasswordPage() {
   return (
     <main className={styles.page}>
       <header className={styles.header}>
@@ -42,7 +29,7 @@ export default async function ResetPasswordPage({
             A successful reset signs out existing sessions so only the new
             password can access your workspace.
           </p>
-          <PasswordResetConfirmForm token={token} />
+          <PasswordResetConfirmForm />
         </section>
 
         <p className={styles.securityNote}>

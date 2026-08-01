@@ -50,6 +50,9 @@ export default async function InvoicePage({
   const session = await getActiveSession();
   if (!session) redirect("/login");
   if (!session.companyId || session.role !== "COMPANY_ADMIN") redirect("/dashboard");
+  if (!session.emailVerifiedAt) {
+    redirect("/verify-email?next=%2Fdashboard%2Fbilling");
+  }
   if (
     (await getCompanyVerificationStatus(session.companyId)) !==
     "VERIFIED"

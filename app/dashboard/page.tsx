@@ -18,6 +18,9 @@ export default async function DashboardPage() {
   const session = await getActiveSession();
   if (!session) redirect("/login");
   if (session.role === "SUPER_ADMIN") redirect("/admin/billing");
+  if (!session.emailVerifiedAt) {
+    redirect("/verify-email?next=%2Fdashboard");
+  }
   if (
     !session.companyId ||
     (await getCompanyVerificationStatus(session.companyId)) !==

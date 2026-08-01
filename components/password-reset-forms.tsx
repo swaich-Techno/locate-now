@@ -1,7 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import {
   ArrowRight,
   CheckCircle2,
@@ -152,11 +157,53 @@ export function PasswordResetRequestForm() {
   );
 }
 
-export function PasswordResetConfirmForm({ token }: { token: string }) {
+type PasswordResetConfirmState =
+  | "reading"
+  | "ready"
+  | "invalid"
+  | "complete";
+
+function passwordResetTokenFromFragment(): string {
+  if (typeof window === "undefined") return "";
+  const fragment = window.location.hash.startsWith("#")
+    ? window.location.hash.slice(1)
+    : window.location.hash;
+  return new URLSearchParams(fragment).get("token")?.trim() ?? "";
+}
+
+export function PasswordResetConfirmForm() {
+  const tokenRef = useRef("");
+  const [state, setState] =
+    useState<PasswordResetConfirmState>("reading");
   const [showPasswords, setShowPasswords] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const [complete, setComplete] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const token = passwordResetTokenFromFragment();
+
+      // Remove the bearer token before rendering the password form or making
+      // any request. Dropping the full query string also scrubs legacy links
+      // from the current history entry.
+      window.history.replaceState({}, "", window.location.pathname);
+      await Promise.resolve();
+      if (cancelled) return;
+
+      if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
+        tokenRef.current = "";
+        setState("invalid");
+        return;
+      }
+      tokenRef.current = token;
+      setState("ready");
+    })();
+    return () => {
+      cancelled = true;
+      tokenRef.current = "";
+    };
+  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -164,6 +211,11 @@ export function PasswordResetConfirmForm({ token }: { token: string }) {
 
     const form = event.currentTarget;
     if (!form.reportValidity()) return;
+    const token = tokenRef.current;
+    if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
+      setState("invalid");
+      return;
+    }
     const data = new FormData(form);
     const password = String(data.get("password") ?? "");
     const confirmation = String(data.get("confirmation") ?? "");
@@ -198,8 +250,8 @@ export function PasswordResetConfirmForm({ token }: { token: string }) {
         );
       }
 
-      window.history.replaceState({}, "", "/reset-password");
-      setComplete(true);
+      tokenRef.current = "";
+      setState("complete");
     } catch (requestError) {
       setError(
         requestError instanceof Error
@@ -211,7 +263,26 @@ export function PasswordResetConfirmForm({ token }: { token: string }) {
     }
   }
 
-  if (!token) {
+  if (state === "reading") {
+    return (
+      <div
+        aria-busy="true"
+        aria-live="polite"
+        className={styles.success}
+        role="status"
+      >
+        <span className={styles.successIcon} aria-hidden="true">
+          <LoaderCircle className={styles.spinner} size={24} />
+        </span>
+        <div>
+          <h2>Securing reset link</h2>
+          <p>Preparing the password form without exposing your reset tokenâ€¦</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (state === "invalid") {
     return (
       <div className={styles.invalid} role="alert">
         <span className={styles.invalidIcon} aria-hidden="true">
@@ -232,7 +303,7 @@ export function PasswordResetConfirmForm({ token }: { token: string }) {
     );
   }
 
-  if (complete) {
+  if (state === "complete") {
     return (
       <div className={styles.success} role="status">
         <span className={styles.successIcon} aria-hidden="true">

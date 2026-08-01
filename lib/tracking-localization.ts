@@ -19,8 +19,15 @@ export type TrackingCopy = {
   sandboxLocationTest: string;
   testSession: string;
   secureLinkVerified: string;
+  verifiedBusiness: string;
+  verifiedLegalName: string;
   assignedTo: string;
   vehicleUnit: string;
+  jobWorkOrder: string;
+  reasonForLocation: string;
+  requestedDuration: string;
+  requestedBy: string;
+  supportPhone: string;
   expires: string;
   loadingTitle: string;
   loadingBody: string;
@@ -92,6 +99,8 @@ export type TrackingCopy = {
   actionSyncError: string;
   singleNeedsConnection: string;
   invalidTimestampError: string;
+  durationHours: (count: number) => string;
+  durationMinutes: (count: number) => string;
   updatesDelivered: (count: number) => string;
 };
 
@@ -116,8 +125,15 @@ export const trackingCopy = {
     sandboxLocationTest: "SANDBOX LOCATION TEST",
     testSession: "Test session",
     secureLinkVerified: "Secure link verified",
+    verifiedBusiness: "Verified business",
+    verifiedLegalName: "VERIFIED LEGAL BUSINESS",
     assignedTo: "ASSIGNED TO",
-    vehicleUnit: "VEHICLE / UNIT",
+    vehicleUnit: "TRUCK / TRAILER / UNIT",
+    jobWorkOrder: "JOB / WORK ORDER",
+    reasonForLocation: "WHY LOCATION IS REQUESTED",
+    requestedDuration: "REQUESTED SHARING WINDOW",
+    requestedBy: "REQUESTED BY",
+    supportPhone: "SUPPORT PHONE",
     expires: "LINK EXPIRES",
     loadingTitle: "Opening secure request…",
     loadingBody: "Verifying this location-sharing link.",
@@ -202,6 +218,10 @@ export const trackingCopy = {
       "A one-time location needs an internet connection. Reconnect and try again.",
     invalidTimestampError:
       "Your device time prevented this location from being accepted. Check the clock and try again.",
+    durationHours: (count) =>
+      `${count} ${count === 1 ? "hour" : "hours"}`,
+    durationMinutes: (count) =>
+      `${count} ${count === 1 ? "minute" : "minutes"}`,
     updatesDelivered: (count) =>
       `${count} ${count === 1 ? "UPDATE" : "UPDATES"} DELIVERED`,
   },
@@ -214,8 +234,15 @@ export const trackingCopy = {
     sandboxLocationTest: "PRUEBA DE UBICACIÓN DE DEMOSTRACIÓN",
     testSession: "Sesión de prueba",
     secureLinkVerified: "Enlace seguro verificado",
+    verifiedBusiness: "Empresa verificada",
+    verifiedLegalName: "NOMBRE LEGAL VERIFICADO",
     assignedTo: "ASIGNADO A",
-    vehicleUnit: "VEHÍCULO / UNIDAD",
+    vehicleUnit: "CAMIÓN / REMOLQUE / UNIDAD",
+    jobWorkOrder: "TRABAJO / ORDEN DE TRABAJO",
+    reasonForLocation: "MOTIVO DE LA SOLICITUD",
+    requestedDuration: "PERÍODO DE USO COMPARTIDO",
+    requestedBy: "SOLICITADO POR",
+    supportPhone: "TELÉFONO DE ASISTENCIA",
     expires: "EL ENLACE VENCE",
     loadingTitle: "Abriendo la solicitud segura…",
     loadingBody: "Verificando este enlace para compartir ubicación.",
@@ -302,6 +329,10 @@ export const trackingCopy = {
       "Una ubicación única necesita conexión a internet. Vuelve a conectarte e inténtalo de nuevo.",
     invalidTimestampError:
       "La hora del dispositivo impidió aceptar la ubicación. Comprueba el reloj e inténtalo de nuevo.",
+    durationHours: (count) =>
+      `${count} ${count === 1 ? "hora" : "horas"}`,
+    durationMinutes: (count) =>
+      `${count} ${count === 1 ? "minuto" : "minutos"}`,
     updatesDelivered: (count) =>
       `${count} ${count === 1 ? "ACTUALIZACIÓN ENTREGADA" : "ACTUALIZACIONES ENTREGADAS"}`,
   },
@@ -314,8 +345,15 @@ export const trackingCopy = {
     sandboxLocationTest: "डेमो लोकेशन टेस्ट",
     testSession: "टेस्ट सत्र",
     secureLinkVerified: "सुरक्षित लिंक सत्यापित",
+    verifiedBusiness: "सत्यापित व्यवसाय",
+    verifiedLegalName: "सत्यापित कानूनी व्यावसायिक नाम",
     assignedTo: "जिन्हें सौंपा गया",
-    vehicleUnit: "वाहन / यूनिट",
+    vehicleUnit: "ट्रक / ट्रेलर / यूनिट",
+    jobWorkOrder: "जॉब / वर्क ऑर्डर",
+    reasonForLocation: "लोकेशन माँगने का कारण",
+    requestedDuration: "अनुरोधित शेयरिंग अवधि",
+    requestedBy: "अनुरोधकर्ता",
+    supportPhone: "सहायता फ़ोन",
     expires: "लिंक की समय-सीमा",
     loadingTitle: "सुरक्षित अनुरोध खोला जा रहा है…",
     loadingBody: "इस लोकेशन-शेयरिंग लिंक की पुष्टि की जा रही है।",
@@ -400,6 +438,8 @@ export const trackingCopy = {
       "एक बार लोकेशन भेजने के लिए इंटरनेट चाहिए। दोबारा कनेक्ट करके फिर कोशिश करें।",
     invalidTimestampError:
       "डिवाइस के समय के कारण लोकेशन स्वीकार नहीं हुई। घड़ी जांचें और फिर कोशिश करें।",
+    durationHours: (count) => `${count} घंटे`,
+    durationMinutes: (count) => `${count} मिनट`,
     updatesDelivered: (count) => `${count} अपडेट भेजे गए`,
   },
   pa: {
@@ -411,8 +451,15 @@ export const trackingCopy = {
     sandboxLocationTest: "ਡੈਮੋ ਲੋਕੇਸ਼ਨ ਟੈਸਟ",
     testSession: "ਟੈਸਟ ਸੈਸ਼ਨ",
     secureLinkVerified: "ਸੁਰੱਖਿਅਤ ਲਿੰਕ ਦੀ ਪੁਸ਼ਟੀ ਹੋਈ",
+    verifiedBusiness: "ਤਸਦੀਕਸ਼ੁਦਾ ਕਾਰੋਬਾਰ",
+    verifiedLegalName: "ਤਸਦੀਕਸ਼ੁਦਾ ਕਾਨੂੰਨੀ ਕਾਰੋਬਾਰੀ ਨਾਮ",
     assignedTo: "ਜਿਸਨੂੰ ਸੌਂਪਿਆ",
-    vehicleUnit: "ਵਾਹਨ / ਯੂਨਿਟ",
+    vehicleUnit: "ਟਰੱਕ / ਟ੍ਰੇਲਰ / ਯੂਨਿਟ",
+    jobWorkOrder: "ਜੌਬ / ਵਰਕ ਆਰਡਰ",
+    reasonForLocation: "ਲੋਕੇਸ਼ਨ ਮੰਗਣ ਦਾ ਕਾਰਨ",
+    requestedDuration: "ਮੰਗੀ ਗਈ ਸ਼ੇਅਰਿੰਗ ਮਿਆਦ",
+    requestedBy: "ਬੇਨਤੀ ਕਰਨ ਵਾਲਾ",
+    supportPhone: "ਸਹਾਇਤਾ ਫ਼ੋਨ",
     expires: "ਲਿੰਕ ਦੀ ਮਿਆਦ",
     loadingTitle: "ਸੁਰੱਖਿਅਤ ਬੇਨਤੀ ਖੋਲ੍ਹੀ ਜਾ ਰਹੀ ਹੈ…",
     loadingBody: "ਇਸ ਲੋਕੇਸ਼ਨ-ਸ਼ੇਅਰਿੰਗ ਲਿੰਕ ਦੀ ਪੁਸ਼ਟੀ ਕੀਤੀ ਜਾ ਰਹੀ ਹੈ।",
@@ -497,6 +544,8 @@ export const trackingCopy = {
       "ਇੱਕ ਵਾਰ ਲੋਕੇਸ਼ਨ ਭੇਜਣ ਲਈ ਇੰਟਰਨੈੱਟ ਚਾਹੀਦਾ ਹੈ। ਮੁੜ ਕਨੈਕਟ ਕਰਕੇ ਫਿਰ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
     invalidTimestampError:
       "ਡਿਵਾਈਸ ਦੇ ਸਮੇਂ ਕਰਕੇ ਲੋਕੇਸ਼ਨ ਸਵੀਕਾਰ ਨਹੀਂ ਹੋਈ। ਘੜੀ ਜਾਂਚੋ ਅਤੇ ਫਿਰ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
+    durationHours: (count) => `${count} ਘੰਟੇ`,
+    durationMinutes: (count) => `${count} ਮਿੰਟ`,
     updatesDelivered: (count) => `${count} ਅੱਪਡੇਟ ਭੇਜੇ ਗਏ`,
   },
   fr: {
@@ -508,8 +557,15 @@ export const trackingCopy = {
     sandboxLocationTest: "TEST DE POSITION DE DÉMONSTRATION",
     testSession: "Session de test",
     secureLinkVerified: "Lien sécurisé vérifié",
+    verifiedBusiness: "Entreprise vérifiée",
+    verifiedLegalName: "RAISON SOCIALE VÉRIFIÉE",
     assignedTo: "ATTRIBUÉ À",
-    vehicleUnit: "VÉHICULE / UNITÉ",
+    vehicleUnit: "CAMION / REMORQUE / UNITÉ",
+    jobWorkOrder: "MISSION / ORDRE DE TRAVAIL",
+    reasonForLocation: "MOTIF DE LA DEMANDE",
+    requestedDuration: "DURÉE DE PARTAGE DEMANDÉE",
+    requestedBy: "DEMANDÉ PAR",
+    supportPhone: "TÉLÉPHONE D’ASSISTANCE",
     expires: "EXPIRATION DU LIEN",
     loadingTitle: "Ouverture de la demande sécurisée…",
     loadingBody: "Vérification de ce lien de partage de position.",
@@ -596,6 +652,10 @@ export const trackingCopy = {
       "L’envoi ponctuel nécessite une connexion internet. Reconnectez-vous, puis réessayez.",
     invalidTimestampError:
       "L’heure de l’appareil a empêché l’acceptation de la position. Vérifiez l’horloge, puis réessayez.",
+    durationHours: (count) =>
+      `${count} ${count === 1 ? "heure" : "heures"}`,
+    durationMinutes: (count) =>
+      `${count} ${count === 1 ? "minute" : "minutes"}`,
     updatesDelivered: (count) =>
       `${count} ${count === 1 ? "MISE À JOUR TRANSMISE" : "MISES À JOUR TRANSMISES"}`,
   },

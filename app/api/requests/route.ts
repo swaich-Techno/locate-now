@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { Types } from "mongoose";
+import { type ClientSession, type FilterQuery, Types } from "mongoose";
 import { z } from "zod";
 import { requireVerifiedCompanySession } from "@/lib/auth";
+import { BillingError } from "@/lib/billing/errors";
 import { dbConnect } from "@/lib/db";
 import {
   assertRateLimit,
@@ -14,7 +15,14 @@ import {
   readJson,
 } from "@/lib/http";
 import { createTrackingAccessToken } from "@/lib/tracking-lifecycle";
-import { AuditLog, LocationPing, TrackingRequest } from "@/models";
+import { assertDurableAuthRateLimit } from "@/lib/two-factor";
+import {
+  AuditLog,
+  TRACKING_REQUEST_STATUSES,
+  TrackingRequest,
+  type TrackingRequestDocument,
+  type TrackingRequestRecord,
+} from "@/models";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,65 +32,132 @@ const createRequestSchema = z
     driverName: z.string().trim().min(2).max(100),
     driverPhone: z.string().trim().max(32).optional(),
     vehicleLabel: z.string().trim().max(60).optional(),
+    jobNumber: z.string().trim().max(80).optional(),
+    reasonForLocation: z.string().trim().min(3).max(240).optional(),
+    requesterDepartment: z.string().trim().max(100).optional(),
+    supportPhone: z.string().trim().max(32).optional(),
     title: z.string().trim().max(140).optional(),
     notes: z.string().trim().max(1_000).optional(),
     expiresInHours: z.number().int().min(1).max(168).default(24),
   })
   .strict();
 
-async function billingGuard(companyId: string, key: string) {
-  const billing = await import("@/lib/billing/service");
-  const check = await billing.canCreateLocationRequest(companyId);
-  if (!check.allowed) {
+const listRequestSchema = z.object({
+  cursor: z.string().trim().max(500).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+  q: z.string().trim().max(80).optional(),
+  status: z.enum(TRACKING_REQUEST_STATUSES).optional(),
+  from: z.coerce.date().optional(),
+  to: z.coerce.date().optional(),
+});
+
+type RequestCursor = { updatedAt: string; id: string };
+
+function encodeCursor(value: RequestCursor): string {
+  return Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
+}
+
+function decodeCursor(value: string): {
+  updatedAt: Date;
+  id: Types.ObjectId;
+} {
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(value, "base64url").toString("utf8"),
+    ) as Partial<RequestCursor>;
+    const updatedAt = new Date(parsed.updatedAt ?? "");
+    if (
+      !Number.isFinite(updatedAt.getTime()) ||
+      !Types.ObjectId.isValid(parsed.id ?? "")
+    ) {
+      throw new Error("invalid cursor");
+    }
+    return { updatedAt, id: new Types.ObjectId(parsed.id) };
+  } catch {
     throw new HttpError(
-      402,
-      check.code ?? "SUBSCRIPTION_LIMIT",
-      check.reason ?? "Your plan does not allow another tracking request.",
+      422,
+      "INVALID_CURSOR",
+      "The request page cursor is invalid or expired.",
+    );
+  }
+}
+
+function escapedSearch(value: string): RegExp {
+  return new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+}
+
+async function billingGuard(
+  companyId: string,
+  key: string,
+  session: ClientSession,
+) {
+  const billing = await import("@/lib/billing/service");
+  try {
+    await billing.consumeLocationRequest(companyId, key, {}, session);
+  } catch (error) {
+    if (!(error instanceof BillingError)) throw error;
+    throw new HttpError(
+      ["REQUEST_LIMIT_REACHED", "SUBSCRIPTION_INACTIVE"].includes(error.code)
+        ? 402
+        : error.status,
+      error.code,
+      error.message,
       { upgradeUrl: "/dashboard/billing" },
     );
   }
-  await billing.consumeLocationRequest(companyId, key);
 }
 
 export async function GET(request: Request) {
   try {
     const session = await requireVerifiedCompanySession(request);
     await dbConnect();
-
-    const requests = await TrackingRequest.find({ companyId: session.companyId })
-      .sort({ updatedAt: -1 })
-      .limit(100)
-      .lean();
-
-    const ids = requests.map((item) => item._id);
-    const latestRows = ids.length
-      ? await LocationPing.aggregate([
-          {
-            $match: {
-              companyId: new Types.ObjectId(session.companyId),
-              trackingRequestId: { $in: ids },
-            },
-          },
-          { $sort: { capturedAt: -1 } },
-          {
-            $group: {
-              _id: "$trackingRequestId",
-              latitude: { $first: "$latitude" },
-              longitude: { $first: "$longitude" },
-              accuracy: { $first: "$accuracy" },
-              altitude: { $first: "$altitude" },
-              heading: { $first: "$heading" },
-              speed: { $first: "$speed" },
-              capturedAt: { $first: "$capturedAt" },
-              receivedAt: { $first: "$receivedAt" },
-              queuedOffline: { $first: "$queuedOffline" },
-            },
-          },
-        ])
-      : [];
-    const latestByRequest = new Map(
-      latestRows.map((row) => [String(row._id), row]),
+    const url = new URL(request.url);
+    const input = listRequestSchema.parse(
+      Object.fromEntries(url.searchParams.entries()),
     );
+    const filter: FilterQuery<TrackingRequestRecord> = {
+      companyId: session.companyId,
+    };
+    if (input.status) filter.status = input.status;
+    if (input.from || input.to) {
+      filter.createdAt = {
+        ...(input.from ? { $gte: input.from } : {}),
+        ...(input.to ? { $lte: input.to } : {}),
+      };
+    }
+    if (input.q) {
+      const search = escapedSearch(input.q);
+      filter.$or = [
+        { driverName: search },
+        { driverPhone: search },
+        { vehicleLabel: search },
+        { jobNumber: search },
+        { reasonForLocation: search },
+        { requesterName: search },
+        { requesterDepartment: search },
+        { title: search },
+        { publicId: search },
+      ];
+    }
+    if (input.cursor) {
+      const cursor = decodeCursor(input.cursor);
+      filter.$and = [
+        {
+          $or: [
+            { updatedAt: { $lt: cursor.updatedAt } },
+            { updatedAt: cursor.updatedAt, _id: { $lt: cursor.id } },
+          ],
+        },
+      ];
+    }
+
+    const rows = await TrackingRequest.find(filter)
+      .sort({ updatedAt: -1, _id: -1 })
+      .limit(input.limit + 1)
+      .lean();
+    const hasMore = rows.length > input.limit;
+    const requests = hasMore ? rows.slice(0, input.limit) : rows;
+    const last = requests.at(-1);
 
     return jsonSuccess({
       requests: requests.map((item) => ({
@@ -92,6 +167,11 @@ export async function GET(request: Request) {
         driverName: item.driverName,
         driverPhone: item.driverPhone ?? "",
         vehicleLabel: item.vehicleLabel ?? "",
+        jobNumber: item.jobNumber ?? "",
+        reasonForLocation: item.reasonForLocation ?? item.title,
+        requesterName: item.requesterName ?? "",
+        requesterDepartment: item.requesterDepartment ?? "",
+        supportPhone: item.supportPhone ?? "",
         canManage:
           session.isCompanyAdmin ||
           String(item.createdById) === session.id,
@@ -103,9 +183,25 @@ export async function GET(request: Request) {
         lastLocationAt: item.lastLocationAt ?? null,
         endedAt: item.endedAt ?? null,
         pingCount: item.pingCount,
-        latestLocation: latestByRequest.get(String(item._id)) ?? null,
+        latestLocation: item.latestLocation
+          ? {
+              ...item.latestLocation,
+              queuedOffline: item.latestLocation.queuedOffline ?? false,
+            }
+          : null,
         createdAt: item.createdAt,
       })),
+      page: {
+        hasMore,
+        nextCursor:
+          hasMore && last
+            ? encodeCursor({
+                updatedAt: last.updatedAt.toISOString(),
+                id: String(last._id),
+              })
+            : null,
+        limit: input.limit,
+      },
     });
   } catch (error) {
     return handleRouteError(error);
@@ -113,7 +209,6 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  let createdId = "";
   try {
     assertSameOrigin(request);
     const session = await requireVerifiedCompanySession(request);
@@ -122,8 +217,15 @@ export async function POST(request: Request) {
       limit: 30,
       windowMs: 60 * 60 * 1_000,
     });
+    await assertDurableAuthRateLimit(
+      "tracking-request-create",
+      `${session.companyId}:${session.id}:${ipAddress}`,
+      { limit: 30, windowMs: 60 * 60 * 1_000 },
+    );
     const input = await readJson(request, createRequestSchema);
-    await dbConnect();
+    const database = await dbConnect();
+    const billing = await import("@/lib/billing/service");
+    await billing.ensureBillingCatalog();
 
     const { token, hash: accessTokenHash } = createTrackingAccessToken();
     const publicId = randomUUID();
@@ -133,40 +235,79 @@ export async function POST(request: Request) {
       startsAt.getTime() + expiresInHours * 60 * 60 * 1_000,
     );
 
-    const record = await TrackingRequest.create({
-      companyId: session.companyId,
-      createdById: session.id,
-      publicId,
-      accessTokenHash,
-      title: input.title || `${input.driverName} live location`,
-      driverName: input.driverName,
-      driverPhone: input.driverPhone || null,
-      vehicleLabel: input.vehicleLabel || null,
-      status: "CREATED",
-      startsAt,
-      expiresAt,
-      notes: input.notes || null,
-      pingCount: 0,
-    });
-    createdId = record._id.toString();
-
-    await billingGuard(
-      session.companyId,
-      `location-request:${record._id.toString()}`,
-    );
-
-    await AuditLog.create({
-      companyId: session.companyId,
-      actorId: session.id,
-      actorEmail: session.email,
-      actorRole: session.role,
-      action: "TRACKING_REQUEST_CREATED",
-      entityType: "TrackingRequest",
-      entityId: record._id.toString(),
-      ipAddress,
-      userAgent: getUserAgent(request),
-      metadata: { expiresAt, driverName: input.driverName },
-    });
+    const committed: { record: TrackingRequestDocument | null } = {
+      record: null,
+    };
+    const transaction = await database.startSession();
+    try {
+      await transaction.withTransaction(async () => {
+        const [created] = await TrackingRequest.create(
+          [
+            {
+              companyId: session.companyId,
+              createdById: session.id,
+              publicId,
+              accessTokenHash,
+              title: input.title || `${input.driverName} live location`,
+              driverName: input.driverName,
+              driverPhone: input.driverPhone || null,
+              vehicleLabel: input.vehicleLabel || null,
+              jobNumber: input.jobNumber || null,
+              reasonForLocation:
+                input.reasonForLocation ||
+                input.title ||
+                `${input.driverName} dispatch coordination`,
+              requesterName: session.fullName,
+              requesterDepartment: input.requesterDepartment || null,
+              supportPhone: input.supportPhone || null,
+              status: "CREATED",
+              startsAt,
+              expiresAt,
+              notes: input.notes || null,
+              pingCount: 0,
+            },
+          ],
+          { session: transaction },
+        );
+        await billingGuard(
+          session.companyId,
+          `location-request:${created._id.toString()}`,
+          transaction,
+        );
+        await AuditLog.create(
+          [
+            {
+              companyId: session.companyId,
+              actorId: session.id,
+              actorEmail: session.email,
+              actorRole: session.role,
+              action: "TRACKING_REQUEST_CREATED",
+              entityType: "TrackingRequest",
+              entityId: created._id.toString(),
+              ipAddress,
+              userAgent: getUserAgent(request),
+              metadata: {
+                expiresAt,
+                driverName: input.driverName,
+                jobNumber: input.jobNumber || null,
+              },
+            },
+          ],
+          { session: transaction },
+        );
+        committed.record = created;
+      });
+    } finally {
+      await transaction.endSession();
+    }
+    if (!committed.record) {
+      throw new HttpError(
+        503,
+        "REQUEST_CREATION_NOT_COMMITTED",
+        "The tracking request could not be committed. No plan usage was consumed.",
+      );
+    }
+    const record = committed.record;
 
     const origin =
       process.env.NEXT_PUBLIC_APP_URL?.replace(/\/+$/, "") ??
@@ -184,9 +325,6 @@ export async function POST(request: Request) {
       201,
     );
   } catch (error) {
-    if (createdId) {
-      await TrackingRequest.deleteOne({ _id: createdId }).catch(() => undefined);
-    }
     return handleRouteError(error);
   }
 }

@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { Types } from "mongoose";
+import { after } from "next/server";
 import { z } from "zod";
 import {
   hashPassword,
@@ -13,6 +14,13 @@ import {
 } from "@/lib/business/types";
 import { isValidCountryCode } from "@/lib/countries";
 import { dbConnect } from "@/lib/db";
+import {
+  issueEmailVerificationForUser,
+  type EmailVerificationIssueResult,
+} from "@/lib/email-verification";
+import {
+  emailVerificationDevelopmentDiagnosticsEnabled,
+} from "@/lib/email-verification-security";
 import {
   assertRateLimit,
   assertSameOrigin,
@@ -231,6 +239,7 @@ export async function POST(request: Request) {
           companyId,
           fullName: input.fullName,
           email: input.email,
+          emailVerifiedAt: null,
           passwordHash,
           role: "COMPANY_ADMIN",
           status: "ACTIVE",
@@ -317,6 +326,44 @@ export async function POST(request: Request) {
       console.error("Registration audit log failed", error);
     });
 
+    let emailVerification:
+      | EmailVerificationIssueResult
+      | undefined;
+    const issueVerification = () =>
+      issueEmailVerificationForUser({
+        user,
+        requestUrl: request.url,
+        context: {
+          ipAddress,
+          userAgent: getUserAgent(request),
+        },
+      });
+    if (emailVerificationDevelopmentDiagnosticsEnabled()) {
+      try {
+        emailVerification = await issueVerification();
+      } catch (error) {
+        console.error(
+          "Initial email verification request failed",
+          error instanceof Error
+            ? `${error.name}: ${error.message}`.slice(0, 500)
+            : "Unknown email verification error",
+        );
+      }
+    } else {
+      after(async () => {
+        try {
+          await issueVerification();
+        } catch (error) {
+          console.error(
+            "Deferred initial email verification request failed",
+            error instanceof Error
+              ? `${error.name}: ${error.message}`.slice(0, 500)
+              : "Unknown deferred email verification error",
+          );
+        }
+      });
+    }
+
     const session = toSessionUser(user, { method: "password" });
     await setSessionCookie(session);
     const response = jsonSuccess(
@@ -336,7 +383,19 @@ export async function POST(request: Request) {
         },
         installationRecoveryId: trustedDevice.recoveryId,
         trialStarted: false,
-        redirectTo: "/dashboard/verification",
+        emailVerification: {
+          required: true,
+          delivery:
+            emailVerification?.delivery ??
+            (emailVerificationDevelopmentDiagnosticsEnabled()
+              ? "FAILED"
+              : "QUEUED"),
+        },
+        developmentVerifyUrl:
+          emailVerification?.developmentVerifyUrl,
+        redirectTo:
+          emailVerification?.developmentVerifyUrl ??
+          "/verify-email?next=%2Fdashboard%2Fverification",
       },
       201,
     );

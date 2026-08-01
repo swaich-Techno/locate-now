@@ -5,6 +5,7 @@ import {
   toSessionUser,
 } from "@/lib/auth";
 import { dbConnect } from "@/lib/db";
+import { markUserEmailVerifiedFromOidc } from "@/lib/email-verification";
 import {
   assertRateLimit,
   getClientIp,
@@ -388,14 +389,25 @@ export async function GET(
             profile.subject,
             provider,
           );
+    const emailVerifiedFromProvider =
+      await markUserEmailVerifiedFromOidc({
+        user: resolved.user,
+        providerEmail: profile.email,
+        providerEmailVerified: profile.emailVerified,
+      });
 
-    const destination =
+    const intendedDestination =
       transaction.intent === "link"
         ? `/dashboard/settings?oauth=linked&provider=${provider}`
         : roleAwarePostLoginPath(
             resolved.user.role,
             transaction.returnTo,
           );
+    const destination =
+      resolved.user.role !== "SUPER_ADMIN" &&
+      !resolved.user.emailVerifiedAt
+        ? `/verify-email?next=${encodeURIComponent(intendedDestination)}`
+        : intendedDestination;
     let twoFactorToken: string | undefined;
     if (
       transaction.intent === "login" &&
@@ -437,6 +449,8 @@ export async function GET(
         metadata: {
           provider,
           newlyLinked: resolved.newlyLinked,
+          providerEmailVerified: profile.emailVerified,
+          emailVerifiedFromProvider,
           method: undefined as string | undefined,
         },
       },
@@ -449,6 +463,8 @@ export async function GET(
           method: "OIDC",
           provider,
           newlyLinked: false,
+          providerEmailVerified: profile.emailVerified,
+          emailVerifiedFromProvider,
         },
       });
     } else if (transaction.intent === "login") {
@@ -459,10 +475,30 @@ export async function GET(
           method: "OIDC",
           provider,
           newlyLinked: false,
+          providerEmailVerified: profile.emailVerified,
+          emailVerifiedFromProvider,
         },
       });
     }
     await AuditLog.insertMany(auditEntries).catch(() => undefined);
+    if (emailVerifiedFromProvider) {
+      await AuditLog.create({
+        companyId: resolved.user.companyId ?? null,
+        actorId: resolved.user._id,
+        actorEmail: resolved.user.email,
+        actorRole: resolved.user.role,
+        action: "EMAIL_VERIFICATION_COMPLETED",
+        entityType: "User",
+        entityId: resolved.user._id.toString(),
+        ipAddress: getClientIp(request),
+        userAgent: getUserAgent(request),
+        metadata: {
+          verificationMethod: "OIDC",
+          provider,
+          providerEmailVerified: true,
+        },
+      }).catch(() => undefined);
+    }
 
     return callbackRedirect(
       request,

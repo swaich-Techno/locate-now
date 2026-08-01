@@ -1,12 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Activity,
   AlertCircle,
   Archive,
-  Bell,
   Building2,
   Check,
   ChevronRight,
@@ -38,6 +37,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { NotificationCenter } from "@/components/notification-center";
 import { TrackingShareCard } from "@/components/tracking-share-card";
 import type { SessionUser } from "@/lib/auth";
 import {
@@ -66,6 +66,11 @@ type TrackingItem = {
   driverName: string;
   driverPhone: string;
   vehicleLabel: string;
+  jobNumber: string;
+  reasonForLocation: string;
+  requesterName: string;
+  requesterDepartment: string;
+  supportPhone: string;
   canManage: boolean;
   status:
     | "DRAFT"
@@ -110,10 +115,23 @@ type ApiEnvelope<T> =
   | { ok: true; data: T }
   | { ok: false; error: { message: string; code?: string } };
 
+type TrackingRequestPage = {
+  requests: TrackingItem[];
+  page: {
+    hasMore: boolean;
+    nextCursor: string | null;
+    limit: number;
+  };
+};
+
 const emptyForm = {
   driverName: "",
   driverPhone: "",
   vehicleLabel: "",
+  jobNumber: "",
+  reasonForLocation: "",
+  requesterDepartment: "",
+  supportPhone: "",
   title: "",
   expiresInHours: "24",
 };
@@ -173,12 +191,20 @@ function statusLabel(item: TrackingItem, now: number) {
 }
 
 export function DashboardClient({ user }: { user: SessionUser }) {
+  const regenerationIdempotencyKeys = useRef(new Map<string, string>());
   const [items, setItems] = useState<TrackingItem[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
+  const [settledQuery, setSettledQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<
+    TrackingItem["status"] | ""
+  >("");
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [paginationExpanded, setPaginationExpanded] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [showMobileNav, setShowMobileNav] = useState(false);
   const [form, setForm] = useState(emptyForm);
@@ -208,18 +234,38 @@ export function DashboardClient({ user }: { user: SessionUser }) {
     longitude: number;
   } | null>(null);
 
-  const load = useCallback(async (quiet = false) => {
+  const load = useCallback(async (quiet = false, cursor?: string) => {
     if (!quiet) setRefreshing(true);
+    if (cursor) setLoadingMore(true);
     try {
-      const response = await fetch("/api/requests", { cache: "no-store" });
-      const payload = (await response.json()) as ApiEnvelope<{ requests: TrackingItem[] }>;
+      const params = new URLSearchParams({ limit: "30" });
+      if (settledQuery) params.set("q", settledQuery);
+      if (statusFilter) params.set("status", statusFilter);
+      if (cursor) params.set("cursor", cursor);
+      const response = await fetch(`/api/requests?${params.toString()}`, {
+        cache: "no-store",
+      });
+      const payload = (await response.json()) as ApiEnvelope<TrackingRequestPage>;
       if (!payload.ok) throw new Error(payload.error.message);
-      setItems(payload.data.requests);
-      setSelectedId((current) =>
-        payload.data.requests.some((item) => item.id === current)
-          ? current
-          : payload.data.requests[0]?.id ?? "",
-      );
+      if (cursor) {
+        setItems((current) => {
+          const merged = new Map(
+            [...current, ...payload.data.requests].map((item) => [
+              item.id,
+              item,
+            ]),
+          );
+          return [...merged.values()];
+        });
+      } else {
+        setItems(payload.data.requests);
+        setSelectedId((current) =>
+          payload.data.requests.some((item) => item.id === current)
+            ? current
+            : payload.data.requests[0]?.id ?? "",
+        );
+      }
+      setNextCursor(payload.data.page.nextCursor);
       setError("");
       setLastRefresh(new Date());
       setNow(Date.now());
@@ -228,12 +274,31 @@ export function DashboardClient({ user }: { user: SessionUser }) {
     } finally {
       setLoading(false);
       setRefreshing(false);
+      setLoadingMore(false);
     }
-  }, []);
+  }, [settledQuery, statusFilter]);
 
   useEffect(() => {
-    const initialTimer = window.setTimeout(() => {
+    const debounce = window.setTimeout(
+      () => setSettledQuery(query.trim()),
+      300,
+    );
+    return () => window.clearTimeout(debounce);
+  }, [query]);
+
+  useEffect(() => {
+    const loadTimer = window.setTimeout(() => {
+      setLoading(true);
+      setItems([]);
+      setNextCursor(null);
+      setPaginationExpanded(false);
       void load(true);
+    }, 0);
+    return () => window.clearTimeout(loadTimer);
+  }, [load]);
+
+  useEffect(() => {
+    const billingTimer = window.setTimeout(() => {
       void fetch("/api/billing/summary", { cache: "no-store" })
         .then(async (response) => {
           const payload = (await response.json()) as ApiEnvelope<BillingPeek>;
@@ -241,25 +306,20 @@ export function DashboardClient({ user }: { user: SessionUser }) {
         })
         .catch(() => undefined);
     }, 0);
-    const timer = window.setInterval(() => void load(true), 5_000);
     const clock = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => {
-      window.clearTimeout(initialTimer);
-      window.clearInterval(timer);
+      window.clearTimeout(billingTimer);
       window.clearInterval(clock);
     };
-  }, [load]);
+  }, []);
 
-  const filtered = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
-    if (!normalized) return items;
-    return items.filter((item) =>
-      [item.driverName, item.vehicleLabel, item.title, item.status]
-        .join(" ")
-        .toLowerCase()
-        .includes(normalized),
-    );
-  }, [items, query]);
+  useEffect(() => {
+    if (paginationExpanded) return;
+    const timer = window.setInterval(() => void load(true), 5_000);
+    return () => window.clearInterval(timer);
+  }, [load, paginationExpanded]);
+
+  const filtered = items;
   const selected = items.find((item) => item.id === selectedId) ?? filtered[0] ?? items[0];
   const liveCount = items.filter((item) => {
     if (!item.latestLocation || item.status !== "ACTIVE") return false;
@@ -282,6 +342,10 @@ export function DashboardClient({ user }: { user: SessionUser }) {
           title: form.title || undefined,
           driverPhone: form.driverPhone || undefined,
           vehicleLabel: form.vehicleLabel || undefined,
+          jobNumber: form.jobNumber || undefined,
+          reasonForLocation: form.reasonForLocation || undefined,
+          requesterDepartment: form.requesterDepartment || undefined,
+          supportPhone: form.supportPhone || undefined,
           expiresInHours: Number(form.expiresInHours),
         }),
       });
@@ -541,8 +605,14 @@ export function DashboardClient({ user }: { user: SessionUser }) {
 
     setRequestAction(`REGENERATE:${item.id}`);
     try {
+      const idempotencyKey =
+        regenerationIdempotencyKeys.current.get(item.id) ??
+        crypto.randomUUID();
+      regenerationIdempotencyKeys.current.set(item.id, idempotencyKey);
       const response = await fetch(`/api/requests/${item.id}/regenerate`, {
         method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ idempotencyKey }),
       });
       const payload = (await response.json()) as ApiEnvelope<{
         request: { id: string };
@@ -553,6 +623,7 @@ export function DashboardClient({ user }: { user: SessionUser }) {
       setCreatedRequestId(payload.data.request.id);
       setCopied(false);
       setError("");
+      regenerationIdempotencyKeys.current.delete(item.id);
       void load(true);
     } catch (regenerateError) {
       setError(
@@ -631,8 +702,14 @@ export function DashboardClient({ user }: { user: SessionUser }) {
             <span>{lastRefresh ? `Updated ${ago(lastRefresh.toISOString(), now)}` : "Connecting…"}</span>
           </div>
           <div className="topbar-actions">
-            <button className="icon-button" aria-label="Help"><CircleHelp size={19} /></button>
-            <button className="icon-button notification-button" aria-label="Notifications"><Bell size={19} /><i /></button>
+            <Link
+              className="icon-button"
+              href="/legal/acceptable-use"
+              aria-label="Tracking help and acceptable use"
+            >
+              <CircleHelp size={19} />
+            </Link>
+            <NotificationCenter />
             <button className="primary-action compact" onClick={() => setShowCreate(true)}>
               <Plus size={18} /> Create &amp; share link
             </button>
@@ -685,42 +762,92 @@ export function DashboardClient({ user }: { user: SessionUser }) {
           <section className="dispatch-workbench" aria-label="Tracking requests">
             <div className="request-panel">
               <div className="panel-heading">
-                <div><h2>Tracking requests</h2><span>{items.length} total</span></div>
+                <div><h2>Tracking requests</h2><span>{items.length} loaded</span></div>
                 <button className="icon-button" onClick={() => void load()} aria-label="Refresh" disabled={refreshing}>
                   <RefreshCw size={18} className={refreshing ? "is-spinning" : ""} />
                 </button>
               </div>
-              <label className="search-field">
-                <Search size={17} aria-hidden="true" />
-                <span className="sr-only">Search requests</span>
-                <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search driver or vehicle" />
-              </label>
+              <div className="request-filters">
+                <label className="search-field">
+                  <Search size={17} aria-hidden="true" />
+                  <span className="sr-only">Search requests</span>
+                  <input
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder="Driver, phone, job, or vehicle"
+                  />
+                </label>
+                <label className="request-status-filter">
+                  <span className="sr-only">Filter requests by status</span>
+                  <select
+                    value={statusFilter}
+                    onChange={(event) =>
+                      setStatusFilter(
+                        event.target.value as TrackingItem["status"] | "",
+                      )
+                    }
+                  >
+                    <option value="">All statuses</option>
+                    <option value="ACTIVE">Live</option>
+                    <option value="LOCATION_STALE">Location stale</option>
+                    <option value="RECIPIENT_OFFLINE">Recipient offline</option>
+                    <option value="WAITING_FOR_PERMISSION">Permission pending</option>
+                    <option value="RECIPIENT_STOPPED">Sharing stopped</option>
+                    <option value="CREATED">Ready to send</option>
+                    <option value="MESSAGE_SENT">Message sent</option>
+                    <option value="ENDED_BY_SENDER">Ended</option>
+                    <option value="COMPLETED">Completed</option>
+                    <option value="EXPIRED">Expired</option>
+                    <option value="ARCHIVED">Archived</option>
+                  </select>
+                </label>
+              </div>
 
               <div className="request-list">
                 {loading ? (
                   Array.from({ length: 4 }).map((_, index) => <div className="request-skeleton" key={index} />)
                 ) : filtered.length ? (
-                  filtered.map((item) => (
-                    <button
-                      type="button"
-                      key={item.id}
-                      className={`request-row ${selected?.id === item.id ? "is-selected" : ""}`}
-                      onClick={() => {
-                        setSelectedId(item.id);
-                        setLocationShareStatus({ requestId: "", message: "" });
-                      }}
-                    >
-                      <span className={`request-avatar status-${item.status.toLowerCase()}`}>
-                        {item.driverName.slice(0, 1).toUpperCase()}
-                      </span>
-                      <span className="request-copy">
-                        <span><strong>{item.driverName}</strong><i className={`status-dot ${statusLabel(item, now).replaceAll(" ", "-")}`} /></span>
-                        <small>{item.vehicleLabel || item.title}</small>
-                        <em>{statusLabel(item, now)} · {ago(item.lastLocationAt || item.createdAt, now)}</em>
-                      </span>
-                      <ChevronRight size={17} />
-                    </button>
-                  ))
+                  <>
+                    {filtered.map((item) => (
+                      <button
+                        type="button"
+                        key={item.id}
+                        className={`request-row ${selected?.id === item.id ? "is-selected" : ""}`}
+                        onClick={() => {
+                          setSelectedId(item.id);
+                          setLocationShareStatus({ requestId: "", message: "" });
+                        }}
+                      >
+                        <span className={`request-avatar status-${item.status.toLowerCase()}`}>
+                          {item.driverName.slice(0, 1).toUpperCase()}
+                        </span>
+                        <span className="request-copy">
+                          <span><strong>{item.driverName}</strong><i className={`status-dot ${statusLabel(item, now).replaceAll(" ", "-")}`} /></span>
+                          <small>{item.vehicleLabel || item.title}</small>
+                          <em>{statusLabel(item, now)} · {ago(item.lastLocationAt || item.createdAt, now)}</em>
+                        </span>
+                        <ChevronRight size={17} />
+                      </button>
+                    ))}
+                    {nextCursor && (
+                      <button
+                        className="load-more-requests"
+                        disabled={loadingMore}
+                        onClick={() => {
+                          setPaginationExpanded(true);
+                          void load(true, nextCursor);
+                        }}
+                        type="button"
+                      >
+                        {loadingMore ? (
+                          <LoaderCircle size={17} className="is-spinning" />
+                        ) : (
+                          <ChevronRight size={17} />
+                        )}
+                        {loadingMore ? "Loading requests…" : "Load more requests"}
+                      </button>
+                    )}
+                  </>
                 ) : (
                   <div className="empty-list">
                     <span><Link2 size={24} /></span>
@@ -744,6 +871,14 @@ export function DashboardClient({ user }: { user: SessionUser }) {
                       <p>{selected.vehicleLabel || selected.title}</p>
                     </div>
                     <div className="map-actions">
+                      {selected.canManage && (
+                        <Link
+                          className="secondary-action compact"
+                          href={`/dashboard/requests/${selected.id}`}
+                        >
+                          Location history <Activity size={16} />
+                        </Link>
+                      )}
                       {mapPoint && (
                         <a
                           className="secondary-action compact"
@@ -1091,12 +1226,24 @@ export function DashboardClient({ user }: { user: SessionUser }) {
                 <input required minLength={2} value={form.driverName} onChange={(event) => setForm({ ...form, driverName: event.target.value })} placeholder="e.g. Jordan Lee" autoFocus />
               </label>
               <div className="form-grid">
-                <label><span>Phone (optional)</span><input value={form.driverPhone} onChange={(event) => setForm({ ...form, driverPhone: event.target.value })} placeholder="+1 555 010 1200" /></label>
-                <label><span>Vehicle / unit</span><input value={form.vehicleLabel} onChange={(event) => setForm({ ...form, vehicleLabel: event.target.value })} placeholder="Van 24" /></label>
+                <label><span>Driver phone (optional)</span><input type="tel" maxLength={32} value={form.driverPhone} onChange={(event) => setForm({ ...form, driverPhone: event.target.value })} placeholder="+1 555 010 1200" autoComplete="tel" /></label>
+                <label><span>Truck, trailer, or unit</span><input maxLength={60} value={form.vehicleLabel} onChange={(event) => setForm({ ...form, vehicleLabel: event.target.value })} placeholder="Truck 184 · Trailer 52" /></label>
               </div>
-              <label><span>Request label (optional)</span><input value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder="Friday delivery route" /></label>
+              <div className="form-grid">
+                <label><span>Job / work-order number (optional)</span><input maxLength={80} value={form.jobNumber} onChange={(event) => setForm({ ...form, jobNumber: event.target.value })} placeholder="WO-24819" /></label>
+                <label><span>Request label (optional)</span><input maxLength={140} value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder="Roadside repair dispatch" /></label>
+              </div>
               <label>
-                <span>Link expires after</span>
+                <span>Reason for requesting location</span>
+                <textarea required minLength={3} maxLength={240} rows={3} value={form.reasonForLocation} onChange={(event) => setForm({ ...form, reasonForLocation: event.target.value })} placeholder="Coordinate the mobile repair technician with the disabled truck." />
+                <small>The recipient sees this before deciding whether to share.</small>
+              </label>
+              <div className="form-grid">
+                <label><span>Requesting department (optional)</span><input maxLength={100} value={form.requesterDepartment} onChange={(event) => setForm({ ...form, requesterDepartment: event.target.value })} placeholder="Dispatch operations" /></label>
+                <label><span>Support phone (optional)</span><input type="tel" maxLength={32} value={form.supportPhone} onChange={(event) => setForm({ ...form, supportPhone: event.target.value })} placeholder="+1 555 010 9000" autoComplete="tel" /></label>
+              </div>
+              <label>
+                <span>Requested sharing window</span>
                 <select value={form.expiresInHours} onChange={(event) => setForm({ ...form, expiresInHours: event.target.value })}>
                   <option value="1">1 hour</option>
                   <option value="4">4 hours</option>

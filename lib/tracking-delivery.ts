@@ -8,6 +8,7 @@ export const TRACKING_DELIVERY_STATUSES = [
   "DRAFT",
   "CREATED",
   "MESSAGE_SENT",
+  "LINK_REPLACED",
   "LINK_OPENED",
   "WAITING_FOR_PERMISSION",
   "ACTIVE",
@@ -37,6 +38,7 @@ export type TrackingLocationMutationInput = {
   capturedAt: Date;
   source: "BROWSER_GEOLOCATION";
   clientEventId: string;
+  queuedOffline: boolean;
 };
 
 export function activeTrackingDeliveryMutation(
@@ -60,6 +62,7 @@ export function activeTrackingDeliveryMutation(
         receivedAt,
         source: location.source,
         clientEventId: location.clientEventId,
+        queuedOffline: location.queuedOffline,
       }
     : undefined;
 

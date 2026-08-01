@@ -2,8 +2,8 @@ import { timingSafeEqual } from "node:crypto";
 import { runBillingMaintenance } from "@/lib/billing/service";
 import { dbConnect } from "@/lib/db";
 import { handleRouteError, HttpError, jsonSuccess } from "@/lib/http";
-import { TRACKING_OPEN_STATUSES } from "@/lib/tracking-delivery";
-import { AuditLog, TrackingRequest } from "@/models";
+import { refreshTrackingFreshness } from "@/lib/tracking-freshness";
+import { AuditLog } from "@/models";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -42,18 +42,7 @@ async function handler(request: Request) {
     const now = new Date();
 
     const billing = await runBillingMaintenance(now);
-    const expired = await TrackingRequest.updateMany(
-      {
-        status: { $in: [...TRACKING_OPEN_STATUSES] },
-        expiresAt: { $lte: now },
-      },
-      {
-        $set: {
-          status: "EXPIRED",
-          endedAt: now,
-        },
-      },
-    );
+    const tracking = await refreshTrackingFreshness({ now });
 
     await AuditLog.create({
       companyId: null,
@@ -65,7 +54,7 @@ async function handler(request: Request) {
       entityId: null,
       metadata: {
         billing,
-        expiredTrackingRequests: expired.modifiedCount,
+        tracking,
       },
     }).catch((error: unknown) => {
       console.error("Maintenance audit log failed", error);
@@ -74,7 +63,8 @@ async function handler(request: Request) {
     return jsonSuccess({
       completedAt: now.toISOString(),
       billing,
-      expiredTrackingRequests: expired.modifiedCount,
+      tracking,
+      expiredTrackingRequests: tracking.expired,
       locationPingCleanup: "MongoDB TTL index",
     });
   } catch (error) {

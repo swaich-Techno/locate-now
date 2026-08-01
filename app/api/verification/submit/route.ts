@@ -1,4 +1,7 @@
-import { requireCompanySession } from "@/lib/auth";
+import {
+  assertVerifiedEmail,
+  requireCompanySession,
+} from "@/lib/auth";
 import { submitBusinessVerification } from "@/lib/business/service";
 import { dbConnect } from "@/lib/db";
 import {
@@ -19,6 +22,7 @@ export async function POST(request: Request) {
     const session = await requireCompanySession(request, [
       "COMPANY_ADMIN",
     ]);
+    assertVerifiedEmail(session);
     assertRateLimit(`verification-submit:${session.id}`, {
       limit: 5,
       windowMs: 60 * 60 * 1_000,

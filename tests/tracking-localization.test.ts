@@ -29,8 +29,27 @@ describe("recipient tracking localization", () => {
         20,
       );
       expect(trackingCopy[language].shareOnce.length).toBeGreaterThan(10);
+      expect(trackingCopy[language].verifiedBusiness.length).toBeGreaterThan(5);
+      expect(trackingCopy[language].reasonForLocation.length).toBeGreaterThan(5);
+      expect(trackingCopy[language].requestedDuration.length).toBeGreaterThan(5);
+      expect(trackingCopy[language].durationHours(2)).toContain("2");
+      expect(trackingCopy[language].durationMinutes(15)).toContain("15");
       expect(trackingCopy[language].updatesDelivered(2)).toContain("2");
       expect(trackingLocale(language)).toMatch(/^[a-z]{2}-[A-Z]{2}$/);
+    }
+
+    for (const language of TRACKING_LANGUAGES.filter(
+      (candidate) => candidate !== "en",
+    )) {
+      expect(trackingCopy[language].verifiedBusiness).not.toBe(
+        trackingCopy.en.verifiedBusiness,
+      );
+      expect(trackingCopy[language].reasonForLocation).not.toBe(
+        trackingCopy.en.reasonForLocation,
+      );
+      expect(trackingCopy[language].requestedBy).not.toBe(
+        trackingCopy.en.requestedBy,
+      );
     }
   });
 

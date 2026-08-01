@@ -1888,6 +1888,7 @@ p {
 .auth-field select,
 .create-form input,
 .create-form select,
+.create-form textarea,
 .copy-field input {
   width: 100%;
   min-height: 48px;
@@ -1905,17 +1906,32 @@ p {
 .auth-field input:hover,
 .auth-field select:hover,
 .create-form input:hover,
-.create-form select:hover {
+.create-form select:hover,
+.create-form textarea:hover {
   border-color: #94bcb6;
 }
 
 .auth-field input:focus,
 .auth-field select:focus,
 .create-form input:focus,
-.create-form select:focus {
+.create-form select:focus,
+.create-form textarea:focus {
   border-color: var(--primary);
   outline: 0;
   box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.12);
+}
+
+.create-form textarea {
+  min-height: 88px;
+  padding-block: 12px;
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.create-form label > small {
+  color: var(--faint);
+  font-size: 0.64rem;
+  line-height: 1.45;
 }
 
 .auth-field small {
@@ -2328,6 +2344,61 @@ p {
   backdrop-filter: blur(12px);
 }
 
+.workspace-email-verification {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  margin: 16px 28px 0;
+  padding: 13px 15px;
+  color: #713f12;
+  background: var(--warning-soft);
+  border: 1px solid #fde68a;
+  border-radius: 12px;
+  box-shadow: var(--shadow-sm);
+}
+
+.workspace-email-verification > svg {
+  color: #b45309;
+}
+
+.workspace-email-verification > div {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.workspace-email-verification strong {
+  overflow: hidden;
+  font-size: 0.78rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-email-verification span {
+  color: #854d0e;
+  font-size: 0.68rem;
+  line-height: 1.45;
+}
+
+.workspace-email-verification a {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px;
+  color: #92400e;
+  border-radius: 8px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  text-decoration: none;
+}
+
+.workspace-email-verification a:hover {
+  color: #78350f;
+  background: rgba(255, 255, 255, 0.56);
+}
+
 .mobile-brand {
   display: none;
 }
@@ -2570,6 +2641,38 @@ p {
   font-size: 0.74rem;
 }
 
+.request-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 138px;
+  gap: 8px;
+  padding: 12px;
+}
+
+.request-filters .search-field {
+  margin: 0;
+}
+
+.request-status-filter {
+  min-width: 0;
+}
+
+.request-status-filter select {
+  width: 100%;
+  min-height: 46px;
+  padding: 0 30px 0 10px;
+  color: var(--ink);
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-size: 0.7rem;
+  outline: 0;
+}
+
+.request-status-filter select:focus-visible {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.1);
+}
+
 .request-list {
   max-height: 540px;
   overflow-y: auto;
@@ -2601,6 +2704,37 @@ p {
 .request-row.is-selected {
   background: var(--primary-pale);
   border-color: #b7ebe3;
+}
+
+.load-more-requests {
+  width: 100%;
+  min-height: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  margin-top: 8px;
+  color: var(--primary-deep);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  transition:
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    transform var(--motion-fast) var(--motion-standard);
+}
+
+.load-more-requests:hover:not(:disabled) {
+  background: var(--primary-pale);
+  border-color: #b7ebe3;
+  transform: translateY(-1px);
+}
+
+.load-more-requests:disabled {
+  cursor: wait;
+  opacity: 0.65;
 }
 
 .request-avatar {
@@ -3437,7 +3571,9 @@ p {
 .track-assignment {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  background: var(--canvas);
+  gap: 1px;
+  overflow: hidden;
+  background: var(--line);
   border: 1px solid var(--line);
   border-radius: 10px;
 }
@@ -3447,11 +3583,7 @@ p {
   display: grid;
   gap: 4px;
   padding: 12px;
-  border-inline-end: 1px solid var(--line);
-}
-
-.track-assignment > div:last-child {
-  border-inline-end: 0;
+  background: var(--canvas);
 }
 
 .track-assignment small {
@@ -3462,10 +3594,70 @@ p {
 }
 
 .track-assignment strong {
-  overflow: hidden;
   font-size: 0.69rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.track-request-reason,
+.track-sender-contact {
+  display: grid;
+  gap: 4px;
+  padding: 13px 14px;
+  margin-top: 10px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.track-request-reason small,
+.track-sender-contact small {
+  color: var(--faint);
+  font-size: 0.52rem;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+}
+
+.track-request-reason strong,
+.track-sender-contact strong {
+  color: var(--ink);
+  font-size: 0.72rem;
+  line-height: 1.55;
+}
+
+.track-sender-contact {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.track-sender-contact > div {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.track-sender-contact a {
+  width: fit-content;
+  color: var(--primary-strong);
+  font-size: 0.72rem;
+  font-weight: 750;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.track-legal-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -12px 0 20px;
+  color: var(--muted);
+  font-size: 0.68rem;
+  line-height: 1.45;
+}
+
+.track-legal-name svg {
+  flex: 0 0 auto;
+  color: var(--primary);
 }
 
 .privacy-disclosure,
@@ -4202,6 +4394,17 @@ p {
     padding: 0 14px;
   }
 
+  .workspace-email-verification {
+    grid-template-columns: auto minmax(0, 1fr);
+    margin: 12px 14px 0;
+  }
+
+  .workspace-email-verification a {
+    grid-column: 1 / -1;
+    justify-content: center;
+    background: rgba(255, 255, 255, 0.56);
+  }
+
   .topbar-actions > .icon-button {
     display: none;
   }
@@ -4261,6 +4464,10 @@ p {
 
   .request-list {
     max-height: 300px;
+  }
+
+  .request-filters {
+    grid-template-columns: 1fr;
   }
 
   .map-toolbar {
@@ -4369,12 +4576,11 @@ p {
   }
 
   .track-assignment > div {
-    border-inline-end: 0;
-    border-bottom: 1px solid var(--line);
+    min-height: 58px;
   }
 
-  .track-assignment > div:last-child {
-    border-bottom: 0;
+  .track-sender-contact {
+    grid-template-columns: 1fr;
   }
 
   .privacy-disclosure,

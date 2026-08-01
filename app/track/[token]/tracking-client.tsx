@@ -45,10 +45,12 @@ import {
 } from "@/lib/tracking-localization";
 import {
   TRACKING_QUEUE_FLUSH_BATCH_SIZE,
+  clearStaleTrackingQueues,
   clearTrackingQueue as clearIndexedTrackingQueue,
   enqueueTrackingEvent,
   readTrackingQueue,
   removeTrackingEvents,
+  trackingQueueScope,
 } from "@/lib/tracking-queue";
 
 type ApiEnvelope<T> =
@@ -57,10 +59,19 @@ type ApiEnvelope<T> =
 
 type Assignment = {
   publicId: string;
+  tokenVersion: number;
   title: string;
   driverName: string;
   vehicleLabel: string;
+  jobNumber: string;
+  reasonForLocation: string;
+  requesterName: string;
+  requesterDepartment: string;
+  supportPhone: string;
   companyName: string;
+  legalBusinessName: string;
+  senderVerified: boolean;
+  requestedSharingMinutes: number;
   isTest: boolean;
   expiresAt: string;
   status: string;
@@ -133,6 +144,23 @@ function formatAccuracy(value: number | undefined, language: TrackingLanguage) {
     : `±${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(value / 1000)} km`;
 }
 
+function formatRequestedDuration(
+  minutes: number,
+  language: TrackingLanguage,
+) {
+  const copy = trackingCopy[language];
+  const safeMinutes = Math.max(1, Math.round(minutes));
+  const hours = Math.floor(safeMinutes / 60);
+  const remainingMinutes = safeMinutes % 60;
+  if (hours === 0) return copy.durationMinutes(remainingMinutes);
+  if (remainingMinutes === 0) return copy.durationHours(hours);
+  return `${copy.durationHours(hours)} ${copy.durationMinutes(remainingMinutes)}`;
+}
+
+function supportPhoneHref(value: string) {
+  return `tel:${value.replace(/[^\d+]/g, "")}`;
+}
+
 export function TrackingClient({ token }: { token: string }) {
   const browserLanguage = useSyncExternalStore(
     subscribeToBrowserLanguage,
@@ -165,6 +193,8 @@ export function TrackingClient({ token }: { token: string }) {
   const stopRef = useRef(false);
   const requestStatusRef = useRef("");
   const queueScopeRef = useRef("");
+  const queueEpochRef = useRef(0);
+  const pendingQueueWritesRef = useRef<Set<Promise<void>>>(new Set());
   const c = trackingCopy[language];
   const error = errorKey ? c[errorKey] : "";
   const sequenceKey = `locate-now-sequence-${token.slice(0, 12)}`;
@@ -197,8 +227,18 @@ export function TrackingClient({ token }: { token: string }) {
     }
   }, []);
 
+  const invalidateAndClearQueue = useCallback(async () => {
+    queueEpochRef.current += 1;
+    const pendingWrites = [...pendingQueueWritesRef.current];
+    if (pendingWrites.length) {
+      await Promise.allSettled(pendingWrites);
+    }
+    await clearQueue();
+  }, [clearQueue]);
+
   const saveQueue = useCallback(async (payload: Reading) => {
     const scope = queueScopeRef.current;
+    const epoch = queueEpochRef.current;
     if (
       !scope ||
       stopRef.current ||
@@ -206,16 +246,43 @@ export function TrackingClient({ token }: { token: string }) {
     ) {
       return false;
     }
+    const write = enqueueTrackingEvent(scope, {
+      ...payload,
+      queuedOffline: true,
+    }).then(async () => {
+      if (
+        epoch !== queueEpochRef.current ||
+        scope !== queueScopeRef.current ||
+        stopRef.current ||
+        ["closed", "expired", "replaced"].includes(stateRef.current)
+      ) {
+        await clearIndexedTrackingQueue(scope);
+      }
+    });
+    pendingQueueWritesRef.current.add(write);
     try {
-      await enqueueTrackingEvent(scope, {
-        ...payload,
-        queuedOffline: true,
-      });
+      await write;
+      if (
+        epoch !== queueEpochRef.current ||
+        scope !== queueScopeRef.current ||
+        stopRef.current ||
+        ["closed", "expired", "replaced"].includes(stateRef.current)
+      ) {
+        return false;
+      }
       changeState("queued");
       return true;
     } catch {
-      setErrorKey("offlineSaveError");
+      if (
+        epoch === queueEpochRef.current &&
+        scope === queueScopeRef.current &&
+        !stopRef.current
+      ) {
+        setErrorKey("offlineSaveError");
+      }
       return false;
+    } finally {
+      pendingQueueWritesRef.current.delete(write);
     }
   }, [changeState]);
 
@@ -250,7 +317,7 @@ export function TrackingClient({ token }: { token: string }) {
           if (disposition === "TERMINAL") {
             stopRef.current = true;
             stopWatcher();
-            await clearQueue();
+            await invalidateAndClearQueue();
             changeState(terminalStateForCode(result.error.code));
           } else if (
             disposition === "RETRY" &&
@@ -282,7 +349,7 @@ export function TrackingClient({ token }: { token: string }) {
     },
     [
       changeState,
-      clearQueue,
+      invalidateAndClearQueue,
       saveQueue,
       stopWatcher,
       terminalStateForCode,
@@ -296,7 +363,7 @@ export function TrackingClient({ token }: { token: string }) {
       stopRef.current ||
       ["closed", "expired", "replaced"].includes(stateRef.current)
     ) {
-      await clearQueue();
+      await invalidateAndClearQueue();
       return;
     }
     if (!navigator.onLine) return;
@@ -319,7 +386,7 @@ export function TrackingClient({ token }: { token: string }) {
           if (outcome === "DELIVERED" || outcome === "DISCARD") {
             removeIds.push(event.clientEventId);
           } else if (outcome === "TERMINAL") {
-            await clearQueue();
+            await invalidateAndClearQueue();
             retryLater = true;
             break;
           } else {
@@ -335,7 +402,7 @@ export function TrackingClient({ token }: { token: string }) {
     } finally {
       queueBusyRef.current = false;
     }
-  }, [clearQueue, sendReading]);
+  }, [invalidateAndClearQueue, sendReading]);
 
   useEffect(() => {
     deviceRef.current = deviceId();
@@ -367,10 +434,24 @@ export function TrackingClient({ token }: { token: string }) {
         const nextAssignment = payload.data.request;
         setErrorKey(null);
         setAssignment(nextAssignment);
-        queueScopeRef.current = nextAssignment.publicId;
+        const nextScope = trackingQueueScope(
+          nextAssignment.publicId,
+          nextAssignment.tokenVersion,
+        );
+        queueEpochRef.current += 1;
+        const pendingWrites = [...pendingQueueWritesRef.current];
+        if (pendingWrites.length) {
+          await Promise.allSettled(pendingWrites);
+        }
+        await clearStaleTrackingQueues(
+          nextAssignment.publicId,
+          nextScope,
+        );
+        queueScopeRef.current = nextScope;
         requestStatusRef.current = nextAssignment.status;
         if (nextAssignment.status === "RECIPIENT_STOPPED") {
           stopRef.current = true;
+          await clearIndexedTrackingQueue(nextScope);
           changeState("paused");
         } else {
           stopRef.current = false;
@@ -405,6 +486,7 @@ export function TrackingClient({ token }: { token: string }) {
     window.addEventListener("offline", handleOffline);
     return () => {
       stopRef.current = true;
+      queueEpochRef.current += 1;
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
       stopWatcher();
@@ -420,6 +502,7 @@ export function TrackingClient({ token }: { token: string }) {
 
   async function sendRecipientAction(
     action: "START_SHARING" | "STOP_SHARING",
+    completionMode?: "ONE_TIME",
   ) {
     try {
       const response = await fetch(`/api/track/${token}`, {
@@ -429,6 +512,7 @@ export function TrackingClient({ token }: { token: string }) {
           action,
           deviceId: deviceRef.current,
           clientEventId: crypto.randomUUID(),
+          ...(completionMode ? { completionMode } : {}),
         }),
         keepalive: action === "STOP_SHARING",
       });
@@ -447,7 +531,7 @@ export function TrackingClient({ token }: { token: string }) {
         if (disposition === "TERMINAL") {
           stopRef.current = true;
           stopWatcher();
-          await clearQueue();
+          await invalidateAndClearQueue();
           changeState(terminalStateForCode(result.error.code));
           return false;
         }
@@ -505,8 +589,9 @@ export function TrackingClient({ token }: { token: string }) {
   async function handleGeolocationError(geoError: GeolocationPositionError) {
     stopRef.current = true;
     stopWatcher();
-    await clearQueue();
-    await sendRecipientAction("STOP_SHARING");
+    if (geoError.code === geoError.PERMISSION_DENIED) {
+      await invalidateAndClearQueue();
+    }
     if (
       ["closed", "expired", "replaced"].includes(stateRef.current)
     ) {
@@ -536,8 +621,11 @@ export function TrackingClient({ token }: { token: string }) {
     stopRef.current = true;
     requestStatusRef.current = "RECIPIENT_STOPPED";
     stopWatcher();
-    await clearQueue();
-    const stopSynced = await sendRecipientAction("STOP_SHARING");
+    await invalidateAndClearQueue();
+    const stopSynced = await sendRecipientAction(
+      "STOP_SHARING",
+      "ONE_TIME",
+    );
     if (
       ["closed", "expired", "replaced"].includes(stateRef.current)
     ) {
@@ -629,7 +717,7 @@ export function TrackingClient({ token }: { token: string }) {
     stopRef.current = true;
     requestStatusRef.current = "RECIPIENT_STOPPED";
     stopWatcher();
-    await clearQueue();
+    await invalidateAndClearQueue();
     changeState("paused");
     const stopSynced = await sendRecipientAction("STOP_SHARING");
     if (stopSynced) setErrorKey(null);
@@ -786,13 +874,29 @@ export function TrackingClient({ token }: { token: string }) {
                 ) : (
                   <ShieldCheck size={13} aria-hidden="true" />
                 )}
-                {assignment.isTest ? c.testSession : c.secureLinkVerified}
+                {assignment.isTest ? c.testSession : c.verifiedBusiness}
               </span>
             </div>
             <h1 id="track-title">{c.intro} <span>{assignment.companyName}</span></h1>
+            {assignment.senderVerified && (
+              <p className="track-legal-name">
+                <ShieldCheck size={15} aria-hidden="true" />
+                <span>{c.verifiedLegalName}: <strong>{assignment.legalBusinessName}</strong></span>
+              </p>
+            )}
             <div className="track-assignment">
               <div><small>{c.assignedTo}</small><strong>{assignment.driverName}</strong></div>
               {assignment.vehicleLabel && <div><small>{c.vehicleUnit}</small><strong>{assignment.vehicleLabel}</strong></div>}
+              {assignment.jobNumber && <div><small>{c.jobWorkOrder}</small><strong>{assignment.jobNumber}</strong></div>}
+              <div>
+                <small>{c.requestedDuration}</small>
+                <strong>
+                  {formatRequestedDuration(
+                    assignment.requestedSharingMinutes,
+                    language,
+                  )}
+                </strong>
+              </div>
               <div>
                 <small>{c.expires}</small>
                 <strong>
@@ -808,6 +912,35 @@ export function TrackingClient({ token }: { token: string }) {
                 </strong>
               </div>
             </div>
+            <div className="track-request-reason">
+              <small>{c.reasonForLocation}</small>
+              <strong>{assignment.reasonForLocation}</strong>
+            </div>
+            {(assignment.requesterName ||
+              assignment.requesterDepartment ||
+              assignment.supportPhone) && (
+              <div className="track-sender-contact">
+                {(assignment.requesterName ||
+                  assignment.requesterDepartment) && (
+                  <div>
+                    <small>{c.requestedBy}</small>
+                    <strong>
+                      {[assignment.requesterName, assignment.requesterDepartment]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </strong>
+                  </div>
+                )}
+                {assignment.supportPhone && (
+                  <div>
+                    <small>{c.supportPhone}</small>
+                    <a href={supportPhoneHref(assignment.supportPhone)}>
+                      {assignment.supportPhone}
+                    </a>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 

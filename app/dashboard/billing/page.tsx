@@ -21,6 +21,9 @@ export default async function BillingPage() {
   if (!session) redirect("/login");
   if (session.role === "SUPER_ADMIN") redirect("/admin/billing");
   if (session.role !== "COMPANY_ADMIN") redirect("/dashboard");
+  if (!session.emailVerifiedAt) {
+    redirect("/verify-email?next=%2Fdashboard%2Fbilling");
+  }
   if (
     !session.companyId ||
     (await getCompanyVerificationStatus(session.companyId)) !==

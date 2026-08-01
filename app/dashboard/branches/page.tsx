@@ -20,6 +20,9 @@ export default async function BranchesPage() {
   const session = await getActiveSession();
   if (!session) redirect("/login");
   if (session.role === "SUPER_ADMIN") redirect("/admin/billing");
+  if (!session.emailVerifiedAt) {
+    redirect("/verify-email?next=%2Fdashboard%2Fbranches");
+  }
   if (
     !session.companyId ||
     (await getCompanyVerificationStatus(session.companyId)) !==

@@ -222,6 +222,21 @@ const subscriptionSchema = new Schema(
     },
     providerCustomerId: String,
     providerSubscriptionId: String,
+    providerLifecycleEventId: { type: String, trim: true, maxlength: 300 },
+    providerLifecycleEventType: {
+      type: String,
+      trim: true,
+      maxlength: 200,
+    },
+    providerLifecycleEventAt: Date,
+    providerLifecycleVersion: {
+      type: Number,
+      required: true,
+      min: 0,
+      default: 0,
+    },
+    providerPeriodStart: Date,
+    providerPeriodEnd: Date,
     assignedRegion: { type: String, enum: BILLING_REGIONS, required: true },
     overageApproved: { type: Boolean, required: true, default: false },
     pendingPlanId: { type: objectId, ref: "Plan" },
@@ -244,6 +259,11 @@ const subscriptionSchema = new Schema(
 subscriptionSchema.index({ status: 1, renewalDate: 1 });
 subscriptionSchema.index({ planId: 1, status: 1 });
 subscriptionSchema.index({ provider: 1, providerSubscriptionId: 1 });
+subscriptionSchema.index({
+  provider: 1,
+  providerSubscriptionId: 1,
+  providerLifecycleEventAt: -1,
+});
 
 const subscriptionUsageSchema = new Schema(
   {
@@ -312,6 +332,7 @@ const paymentSchema = new Schema(
       enum: [
         "PENDING",
         "TEST_PENDING",
+        "PROCESSING",
         "COMPLETED",
         "FAILED",
         "REFUNDED",
@@ -320,6 +341,26 @@ const paymentSchema = new Schema(
       required: true,
       default: "PENDING",
     },
+    processingStartedAt: Date,
+    processingLeaseId: {
+      type: String,
+      trim: true,
+      maxlength: 100,
+      select: false,
+    },
+    completedAt: Date,
+    failedAt: Date,
+    providerEventId: { type: String, trim: true, maxlength: 300 },
+    providerEventType: { type: String, trim: true, maxlength: 200 },
+    providerEventOccurredAt: Date,
+    providerEventVersion: {
+      type: Number,
+      required: true,
+      min: 0,
+      default: 0,
+    },
+    providerPeriodStart: Date,
+    providerPeriodEnd: Date,
     metadata: { type: Schema.Types.Mixed, default: {} },
   },
   timestamps,
@@ -336,10 +377,13 @@ paymentSchema.index(
   },
 );
 paymentSchema.index({ companyId: 1, createdAt: -1 });
+paymentSchema.index({ status: 1, processingStartedAt: 1 });
+paymentSchema.index({ provider: 1, providerEventOccurredAt: -1 });
 
 const invoiceSchema = new Schema(
   {
     invoiceNumber: { type: String, required: true, unique: true },
+    paymentId: { type: objectId, ref: "Payment" },
     companyId: { type: objectId, ref: "Company", required: true },
     subscriptionId: {
       type: objectId,
@@ -377,6 +421,14 @@ const invoiceSchema = new Schema(
   timestamps,
 );
 invoiceSchema.index({ companyId: 1, createdAt: -1 });
+invoiceSchema.index(
+  { paymentId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { paymentId: { $type: "objectId" } },
+    name: "unique_invoice_payment",
+  },
+);
 
 const invoiceItemSchema = new Schema(
   {
@@ -442,6 +494,7 @@ couponSchema.index({ active: 1, startDate: 1, expiryDate: 1 });
 const couponRedemptionSchema = new Schema(
   {
     couponId: { type: objectId, ref: "Coupon", required: true },
+    paymentId: { type: objectId, ref: "Payment" },
     companyId: { type: objectId, ref: "Company", required: true },
     subscriptionId: { type: objectId, ref: "Subscription" },
     invoiceId: { type: objectId, ref: "Invoice" },
@@ -453,6 +506,14 @@ const couponRedemptionSchema = new Schema(
   timestamps,
 );
 couponRedemptionSchema.index({ couponId: 1, companyId: 1, redeemedAt: -1 });
+couponRedemptionSchema.index(
+  { paymentId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { paymentId: { $type: "objectId" } },
+    name: "unique_coupon_redemption_payment",
+  },
+);
 
 const addOnPackSchema = new Schema(
   {
@@ -594,6 +655,7 @@ manualPaymentSchema.index(
 const subscriptionChangeSchema = new Schema(
   {
     companyId: { type: objectId, ref: "Company", required: true },
+    paymentId: { type: objectId, ref: "Payment" },
     subscriptionId: {
       type: objectId,
       ref: "Subscription",
@@ -627,6 +689,14 @@ const subscriptionChangeSchema = new Schema(
   timestamps,
 );
 subscriptionChangeSchema.index({ subscriptionId: 1, createdAt: -1 });
+subscriptionChangeSchema.index(
+  { paymentId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { paymentId: { $type: "objectId" } },
+    name: "unique_subscription_change_payment",
+  },
+);
 
 const refundSchema = new Schema(
   {

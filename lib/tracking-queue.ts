@@ -66,6 +66,21 @@ function storedEventId(scope: string, clientEventId: string) {
   return `${scope}:${clientEventId}`;
 }
 
+export function trackingQueueScope(
+  publicId: string,
+  tokenVersion: number,
+): string {
+  if (
+    !publicId ||
+    publicId.length > 80 ||
+    !Number.isSafeInteger(tokenVersion) ||
+    tokenVersion < 1
+  ) {
+    throw new Error("A valid tracking request and token version are required.");
+  }
+  return `${publicId}:v${tokenVersion}`;
+}
+
 export function pruneTrackingQueue<T extends TrackingQueuePayload>(
   events: QueuedTrackingEvent<T>[],
   now = Date.now(),
@@ -105,27 +120,50 @@ async function storedEventsForScope<T extends TrackingQueuePayload>(
   return result;
 }
 
+async function mutateScopeEvents<T extends TrackingQueuePayload>(
+  database: IDBDatabase,
+  scope: string,
+  mutate: (
+    events: QueuedTrackingEvent<T>[],
+  ) => QueuedTrackingEvent<T>[],
+) {
+  const transaction = database.transaction(STORE_NAME, "readwrite");
+  const completed = transactionComplete(transaction);
+  const store = transaction.objectStore(STORE_NAME);
+  const request = store.index("scope").getAll(
+    IDBKeyRange.only(scope),
+  ) as IDBRequest<StoredTrackingEvent<T>[]>;
+  let next: QueuedTrackingEvent<T>[] = [];
+  await new Promise<void>((resolve, reject) => {
+    request.onerror = () =>
+      reject(request.error ?? new Error("Could not update the tracking queue."));
+    request.onsuccess = () => {
+      const previous = request.result;
+      next = mutate(previous);
+      for (const event of previous) {
+        store.delete(event.id);
+      }
+      for (const event of next) {
+        const stored: StoredTrackingEvent<T> = {
+          ...event,
+          id: storedEventId(scope, event.clientEventId),
+          scope,
+        };
+        store.put(stored);
+      }
+      resolve();
+    };
+  });
+  await completed;
+  return next;
+}
+
 async function replaceScopeEvents<T extends TrackingQueuePayload>(
   database: IDBDatabase,
   scope: string,
   events: QueuedTrackingEvent<T>[],
 ) {
-  const previous = await storedEventsForScope<T>(database, scope);
-  const transaction = database.transaction(STORE_NAME, "readwrite");
-  const completed = transactionComplete(transaction);
-  const store = transaction.objectStore(STORE_NAME);
-  for (const event of previous) {
-    store.delete(event.id);
-  }
-  for (const event of events) {
-    const stored: StoredTrackingEvent<T> = {
-      ...event,
-      id: storedEventId(scope, event.clientEventId),
-      scope,
-    };
-    store.put(stored);
-  }
-  await completed;
+  await mutateScopeEvents<T>(database, scope, () => events);
 }
 
 export async function readTrackingQueue<T extends TrackingQueuePayload>(
@@ -136,7 +174,11 @@ export async function readTrackingQueue<T extends TrackingQueuePayload>(
     const stored = await storedEventsForScope<T>(database, scope);
     const current = pruneTrackingQueue(stored);
     if (current.length !== stored.length) {
-      await replaceScopeEvents(database, scope, current);
+      return await mutateScopeEvents<T>(
+        database,
+        scope,
+        (latest) => pruneTrackingQueue(latest),
+      );
     }
     return current;
   } finally {
@@ -150,16 +192,19 @@ export async function enqueueTrackingEvent<T extends TrackingQueuePayload>(
 ) {
   const database = await openTrackingQueueDatabase();
   try {
-    const current = await storedEventsForScope<T>(database, scope);
-    const next = pruneTrackingQueue([
-      ...current,
-      {
-        clientEventId: payload.clientEventId,
-        queuedAt: Date.now(),
-        payload,
-      },
-    ]);
-    await replaceScopeEvents(database, scope, next);
+    const next = await mutateScopeEvents<T>(
+      database,
+      scope,
+      (current) =>
+        pruneTrackingQueue([
+          ...current,
+          {
+            clientEventId: payload.clientEventId,
+            queuedAt: Date.now(),
+            payload,
+          },
+        ]),
+    );
     return next.length;
   } finally {
     database.close();
@@ -189,6 +234,40 @@ export async function clearTrackingQueue(scope: string) {
   const database = await openTrackingQueueDatabase();
   try {
     await replaceScopeEvents(database, scope, []);
+  } finally {
+    database.close();
+  }
+}
+
+export async function clearStaleTrackingQueues(
+  publicId: string,
+  retainedScope: string,
+) {
+  const database = await openTrackingQueueDatabase();
+  try {
+    const transaction = database.transaction(STORE_NAME, "readwrite");
+    const completed = transactionComplete(transaction);
+    const request = transaction.objectStore(STORE_NAME).openCursor();
+    await new Promise<void>((resolve, reject) => {
+      request.onerror = () =>
+        reject(request.error ?? new Error("Could not rotate the tracking queue."));
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) {
+          resolve();
+          return;
+        }
+        const value = cursor.value as StoredTrackingEvent<TrackingQueuePayload>;
+        const staleScope =
+          value.scope === publicId ||
+          value.scope.startsWith(`${publicId}:v`);
+        if (staleScope && value.scope !== retainedScope) {
+          cursor.delete();
+        }
+        cursor.continue();
+      };
+    });
+    await completed;
   } finally {
     database.close();
   }

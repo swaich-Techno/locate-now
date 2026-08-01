@@ -1,0 +1,313 @@
+.trial-appeal-page {
+  width: min(100%, 1120px);
+  display: grid;
+  gap: 20px;
+  padding: 30px clamp(18px, 4vw, 42px) 54px;
+  margin-inline: auto;
+}
+
+.trial-appeal-hero {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 26px;
+  color: #f0fdfa;
+  background: #062f2e;
+  border-radius: 16px;
+}
+
+.trial-appeal-hero h1 {
+  margin: 3px 0 8px;
+  color: #fff;
+  font-size: clamp(2rem, 5vw, 3.3rem);
+  letter-spacing: -0.055em;
+}
+
+.trial-appeal-hero p:last-child {
+  max-width: 700px;
+  margin: 0;
+  color: #bad8d3;
+  font-size: 0.84rem;
+  line-height: 1.65;
+}
+
+.trial-appeal-hero .secondary-action {
+  flex: 0 0 auto;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.trial-appeal-message,
+.trial-appeal-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid;
+  border-radius: 11px;
+}
+
+.trial-appeal-message svg,
+.trial-appeal-warning svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.trial-appeal-message span,
+.trial-appeal-warning p {
+  font-size: 0.76rem;
+  line-height: 1.55;
+}
+
+.trial-appeal-message.is-success {
+  color: #166534;
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+
+.trial-appeal-message.is-error,
+.trial-appeal-warning {
+  color: #92400e;
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+
+.trial-appeal-warning strong {
+  font-size: 0.78rem;
+}
+
+.trial-appeal-warning p {
+  margin: 3px 0 0;
+}
+
+.trial-decision-card,
+.trial-appeal-form,
+.trial-appeal-status,
+.trial-appeal-empty,
+.trial-approved-card {
+  padding: 24px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.trial-card-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.trial-card-heading > span {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  flex: 0 0 44px;
+  place-items: center;
+  color: var(--primary);
+  background: var(--primary-soft);
+  border-radius: 11px;
+}
+
+.trial-card-heading h2,
+.trial-appeal-form h2,
+.trial-appeal-empty h2,
+.trial-approved-card h2 {
+  margin: 2px 0 0;
+  color: var(--ink-strong);
+  font-size: 1.35rem;
+  letter-spacing: -0.035em;
+}
+
+.trial-decision-card > p,
+.trial-appeal-form > div > p:last-child,
+.trial-appeal-empty p,
+.trial-approved-card p {
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.65;
+}
+
+.trial-decision-card dl,
+.trial-appeal-status dl {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  padding: 1px;
+  margin: 20px 0;
+  background: var(--line);
+  border-radius: 10px;
+}
+
+.trial-decision-card dl > div,
+.trial-appeal-status dl > div {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  background: var(--canvas);
+}
+
+.trial-decision-card dt,
+.trial-appeal-status dt {
+  color: var(--faint);
+  font-size: 0.56rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.trial-decision-card dd,
+.trial-appeal-status dd {
+  margin: 0;
+  color: var(--ink);
+  font-size: 0.72rem;
+  font-weight: 750;
+  overflow-wrap: anywhere;
+}
+
+.trial-decision-card > small {
+  color: var(--faint);
+  font-size: 0.65rem;
+}
+
+.trial-appeal-form {
+  display: grid;
+  gap: 18px;
+}
+
+.trial-appeal-form label {
+  display: grid;
+  gap: 7px;
+}
+
+.trial-appeal-form label > span {
+  color: var(--ink);
+  font-size: 0.72rem;
+  font-weight: 750;
+}
+
+.trial-appeal-form textarea {
+  width: 100%;
+  min-height: 144px;
+  padding: 12px 13px;
+  resize: vertical;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid #cadbd8;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 0.84rem;
+  line-height: 1.55;
+  transition:
+    border-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.trial-appeal-form textarea:focus-visible {
+  border-color: var(--primary);
+  outline: 0;
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.12);
+}
+
+.trial-appeal-form label > small {
+  color: var(--faint);
+  font-size: 0.64rem;
+}
+
+.trial-appeal-form .primary-action {
+  width: fit-content;
+}
+
+.trial-appeal-status {
+  display: grid;
+  gap: 16px;
+}
+
+.trial-appeal-status.is-approved {
+  border-color: #bbf7d0;
+}
+
+.trial-appeal-status.is-denied {
+  border-color: #fecaca;
+}
+
+.trial-appeal-status > div:not(.trial-card-heading) {
+  padding: 13px 14px;
+  background: var(--canvas);
+  border-radius: 9px;
+}
+
+.trial-appeal-status > div strong {
+  color: var(--ink);
+  font-size: 0.72rem;
+}
+
+.trial-appeal-status > div p,
+.trial-processing-note {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.73rem;
+  line-height: 1.6;
+}
+
+.trial-appeal-empty,
+.trial-approved-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.trial-appeal-empty > svg,
+.trial-approved-card > svg {
+  flex: 0 0 auto;
+  color: var(--primary);
+}
+
+.trial-appeal-empty > div,
+.trial-approved-card > div {
+  flex: 1;
+}
+
+@media (max-width: 760px) {
+  .trial-appeal-page {
+    padding-inline: 16px;
+  }
+
+  .trial-appeal-hero,
+  .trial-appeal-empty,
+  .trial-approved-card {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .trial-decision-card dl,
+  .trial-appeal-status dl {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .trial-appeal-hero .secondary-action,
+  .trial-appeal-form .primary-action,
+  .trial-appeal-empty .primary-action,
+  .trial-approved-card .primary-action {
+    width: 100%;
+  }
+}
+
+@media (max-width: 430px) {
+  .trial-decision-card dl,
+  .trial-appeal-status dl {
+    grid-template-columns: 1fr;
+  }
+
+  .trial-decision-card,
+  .trial-appeal-form,
+  .trial-appeal-status,
+  .trial-appeal-empty,
+  .trial-approved-card,
+  .trial-appeal-hero {
+    padding: 19px;
+  }
+}

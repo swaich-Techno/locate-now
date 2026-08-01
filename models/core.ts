@@ -44,6 +44,7 @@ export const TRACKING_RECIPIENT_EVENTS = [
   "LINK_OPENED",
   "WAITING_FOR_PERMISSION",
   "LOCATION_RECEIVED",
+  "RECIPIENT_SHARED_LOCATION_ONCE",
   "RECIPIENT_STOPPED_SHARING",
   "RECIPIENT_RESTARTED_SHARING",
   "RECIPIENT_OFFLINE",
@@ -62,6 +63,21 @@ export const NOTIFICATION_TYPES = [
   "SYSTEM",
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+
+export const TRACKING_NOTIFICATION_EVENTS = [
+  "LINK_OPENED",
+  "PERMISSION_GRANTED",
+  "FIRST_LOCATION",
+  "LOCATION_STALE",
+  "RECIPIENT_STOPPED",
+  "RECIPIENT_OFFLINE",
+  "EXPIRING_SOON",
+  "EXPIRED",
+  "LINK_REGENERATED",
+  "SUSPICIOUS_JUMP",
+] as const;
+export type TrackingNotificationEvent =
+  (typeof TRACKING_NOTIFICATION_EVENTS)[number];
 
 export const NOTIFICATION_SEVERITIES = [
   "INFO",
@@ -163,6 +179,7 @@ export interface UserRecord {
   companyId?: Types.ObjectId | null;
   fullName: string;
   email: string;
+  emailVerifiedAt?: Date | null;
   passwordHash: string;
   role: UserRole;
   status: UserStatus;
@@ -204,6 +221,7 @@ const userSchema = new Schema<UserRecord>(
       lowercase: true,
       maxlength: 254,
     },
+    emailVerifiedAt: { type: Date, default: null },
     passwordHash: { type: String, required: true, select: false },
     role: {
       type: String,
@@ -256,6 +274,7 @@ const userSchema = new Schema<UserRecord>(
   timestamps,
 );
 userSchema.index({ email: 1 }, { unique: true });
+userSchema.index({ companyId: 1, emailVerifiedAt: 1, status: 1 });
 userSchema.index({ companyId: 1, role: 1, status: 1 });
 userSchema.index({ role: 1, createdAt: -1 });
 
@@ -270,6 +289,7 @@ export interface LatestLocationSnapshot {
   receivedAt: Date;
   source: "BROWSER_GEOLOCATION";
   clientEventId: string;
+  queuedOffline: boolean;
 }
 
 export interface TrackingRequestRecord {
@@ -286,6 +306,11 @@ export interface TrackingRequestRecord {
   driverName: string;
   driverPhone?: string | null;
   vehicleLabel?: string | null;
+  jobNumber?: string | null;
+  reasonForLocation?: string | null;
+  requesterName?: string | null;
+  requesterDepartment?: string | null;
+  supportPhone?: string | null;
   status: TrackingRequestStatus;
   startsAt: Date;
   expiresAt: Date;
@@ -303,6 +328,7 @@ export interface TrackingRequestRecord {
   cancelledById?: Types.ObjectId | null;
   archivedAt?: Date | null;
   archivedById?: Types.ObjectId | null;
+  expiringSoonNotifiedFor?: Date | null;
   pingCount: number;
   notes?: string | null;
   createdAt: Date;
@@ -337,6 +363,7 @@ const latestLocationSchema = new Schema<LatestLocationSnapshot>(
       minlength: 16,
       maxlength: 80,
     },
+    queuedOffline: { type: Boolean, required: true, default: false },
   },
   { _id: false, versionKey: false },
 );
@@ -371,6 +398,31 @@ const trackingRequestSchema = new Schema<TrackingRequestRecord>(
     driverName: { type: String, required: true, trim: true, maxlength: 100 },
     driverPhone: { type: String, trim: true, maxlength: 32, default: null },
     vehicleLabel: { type: String, trim: true, maxlength: 60, default: null },
+    jobNumber: { type: String, trim: true, maxlength: 80, default: null },
+    reasonForLocation: {
+      type: String,
+      trim: true,
+      maxlength: 240,
+      default: null,
+    },
+    requesterName: {
+      type: String,
+      trim: true,
+      maxlength: 100,
+      default: null,
+    },
+    requesterDepartment: {
+      type: String,
+      trim: true,
+      maxlength: 100,
+      default: null,
+    },
+    supportPhone: {
+      type: String,
+      trim: true,
+      maxlength: 32,
+      default: null,
+    },
     status: {
       type: String,
       enum: TRACKING_REQUEST_STATUSES,
@@ -397,6 +449,7 @@ const trackingRequestSchema = new Schema<TrackingRequestRecord>(
     cancelledById: { type: objectId, ref: "User", default: null },
     archivedAt: { type: Date, default: null },
     archivedById: { type: objectId, ref: "User", default: null },
+    expiringSoonNotifiedFor: { type: Date, default: null },
     pingCount: { type: Number, required: true, min: 0, default: 0 },
     notes: { type: String, trim: true, maxlength: 1_000, default: null },
   },
@@ -418,6 +471,22 @@ trackingRequestSchema.index(
   { name: "company_test_tracking_requests" },
 );
 trackingRequestSchema.index({ status: 1, expiresAt: 1 });
+trackingRequestSchema.index(
+  { status: 1, expiresAt: 1, _id: 1 },
+  { name: "tracking_expiry_maintenance_cursor" },
+);
+trackingRequestSchema.index(
+  { status: 1, lastLocationAt: 1 },
+  { name: "tracking_freshness_maintenance" },
+);
+trackingRequestSchema.index(
+  { status: 1, lastLocationAt: 1, _id: 1 },
+  { name: "tracking_freshness_maintenance_cursor" },
+);
+trackingRequestSchema.index(
+  { companyId: 1, status: 1, lastLocationAt: 1 },
+  { name: "company_tracking_freshness" },
+);
 trackingRequestSchema.index({
   companyId: 1,
   "latestLocation.receivedAt": -1,
@@ -578,6 +647,9 @@ export interface NotificationRecord {
   companyId: Types.ObjectId;
   userId?: Types.ObjectId | null;
   type: NotificationType;
+  trackingEvent?: TrackingNotificationEvent | null;
+  trackingRequestId?: Types.ObjectId | null;
+  dedupeKey?: string | null;
   severity: NotificationSeverity;
   title: string;
   message: string;
@@ -598,6 +670,23 @@ const notificationSchema = new Schema<NotificationRecord>(
       required: true,
       default: "SYSTEM",
     },
+    trackingEvent: {
+      type: String,
+      enum: TRACKING_NOTIFICATION_EVENTS,
+      default: null,
+    },
+    trackingRequestId: {
+      type: objectId,
+      ref: "TrackingRequest",
+      default: null,
+    },
+    dedupeKey: {
+      type: String,
+      trim: true,
+      maxlength: 160,
+      default: null,
+      select: false,
+    },
     severity: {
       type: String,
       enum: NOTIFICATION_SEVERITIES,
@@ -614,6 +703,75 @@ const notificationSchema = new Schema<NotificationRecord>(
 );
 notificationSchema.index({ companyId: 1, createdAt: -1 });
 notificationSchema.index({ userId: 1, readAt: 1, createdAt: -1 });
+notificationSchema.index(
+  { companyId: 1, userId: 1, dedupeKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { dedupeKey: { $type: "string" } },
+    name: "unique_user_notification_event",
+  },
+);
+notificationSchema.index({
+  companyId: 1,
+  trackingRequestId: 1,
+  trackingEvent: 1,
+  createdAt: -1,
+});
+
+export type TrackingNotificationPreferenceMap = Record<
+  TrackingNotificationEvent,
+  boolean
+>;
+
+export interface NotificationPreferenceRecord {
+  companyId: Types.ObjectId;
+  userId: Types.ObjectId;
+  events: TrackingNotificationPreferenceMap;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const notificationPreferenceSchema =
+  new Schema<NotificationPreferenceRecord>(
+    {
+      companyId: { type: objectId, ref: "Company", required: true },
+      userId: { type: objectId, ref: "User", required: true },
+      events: {
+        LINK_OPENED: { type: Boolean, required: true, default: true },
+        PERMISSION_GRANTED: {
+          type: Boolean,
+          required: true,
+          default: true,
+        },
+        FIRST_LOCATION: { type: Boolean, required: true, default: true },
+        LOCATION_STALE: { type: Boolean, required: true, default: true },
+        RECIPIENT_STOPPED: {
+          type: Boolean,
+          required: true,
+          default: true,
+        },
+        RECIPIENT_OFFLINE: {
+          type: Boolean,
+          required: true,
+          default: true,
+        },
+        EXPIRING_SOON: { type: Boolean, required: true, default: true },
+        EXPIRED: { type: Boolean, required: true, default: true },
+        LINK_REGENERATED: {
+          type: Boolean,
+          required: true,
+          default: true,
+        },
+        SUSPICIOUS_JUMP: { type: Boolean, required: true, default: true },
+      },
+    },
+    timestamps,
+  );
+notificationPreferenceSchema.index(
+  { companyId: 1, userId: 1 },
+  { unique: true, name: "unique_user_notification_preferences" },
+);
+notificationPreferenceSchema.index({ userId: 1 });
 
 export interface BranchRecord {
   companyId: Types.ObjectId;
@@ -649,6 +807,8 @@ export type TrackingRequestDocument =
 export type LocationPingDocument = HydratedDocument<LocationPingRecord>;
 export type AuditLogDocument = HydratedDocument<AuditLogRecord>;
 export type NotificationDocument = HydratedDocument<NotificationRecord>;
+export type NotificationPreferenceDocument =
+  HydratedDocument<NotificationPreferenceRecord>;
 export type BranchDocument = HydratedDocument<BranchRecord>;
 
 export const Company =
@@ -674,6 +834,15 @@ export const AuditLog =
 export const Notification =
   (models.Notification as Model<NotificationRecord> | undefined) ??
   model<NotificationRecord>("Notification", notificationSchema);
+
+export const NotificationPreference =
+  (models.NotificationPreference as
+    | Model<NotificationPreferenceRecord>
+    | undefined) ??
+  model<NotificationPreferenceRecord>(
+    "NotificationPreference",
+    notificationPreferenceSchema,
+  );
 
 export const Branch =
   (models.Branch as Model<BranchRecord> | undefined) ??

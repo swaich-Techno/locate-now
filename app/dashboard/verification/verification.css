@@ -217,7 +217,9 @@
 }
 
 .verification-document-list span {
+  min-width: 0;
   display: grid;
+  flex: 1;
 }
 
 .verification-document-list strong {
@@ -230,6 +232,79 @@
   color: var(--muted);
   font-size: 0.64rem;
   line-height: 1.5;
+}
+
+.verification-document-delete {
+  width: 34px;
+  height: 34px;
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  color: var(--danger);
+  background: #fff;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.verification-document-delete:hover:not(:disabled) {
+  background: #fef2f2;
+}
+
+.verification-document-delete:focus-visible {
+  outline: 3px solid rgba(220, 38, 38, 0.2);
+  outline-offset: 2px;
+}
+
+.verification-document-delete:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.verification-document-upload {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0;
+  padding: 14px;
+  background: #f8fafc;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.verification-document-upload label {
+  display: grid;
+  gap: 6px;
+  color: var(--ink);
+  font-size: 0.68rem;
+  font-weight: 750;
+}
+
+.verification-document-upload select,
+.verification-document-upload input {
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 10px;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 0.72rem;
+}
+
+.verification-document-upload input[type="file"] {
+  padding: 8px;
+}
+
+.verification-document-upload select:focus-visible,
+.verification-document-upload input:focus-visible {
+  border-color: var(--primary);
+  outline: 3px solid rgba(15, 118, 110, 0.14);
+  outline-offset: 1px;
+}
+
+.verification-document-upload button {
+  justify-self: start;
 }
 
 .verification-form-card {
@@ -363,7 +438,8 @@
     display: grid;
   }
 
-  .verification-form-actions button {
+  .verification-form-actions button,
+  .verification-document-upload button {
     width: 100%;
     justify-content: center;
   }
@@ -372,7 +448,8 @@
 @media (prefers-reduced-motion: reduce) {
   .verification-form-grid input,
   .verification-form-grid textarea,
-  .verification-appeal-card textarea {
+  .verification-appeal-card textarea,
+  .verification-document-delete {
     transition: none;
   }
 }

@@ -3,5 +3,8 @@ export * from "./billing";
 export * from "./oauth";
 export * from "./two-factor";
 export * from "./password-reset";
+export * from "./email-verification";
 export * from "./business-verification";
+export * from "./business-identity-claim";
 export * from "./trial";
+export * from "./tracking-link-issuance";

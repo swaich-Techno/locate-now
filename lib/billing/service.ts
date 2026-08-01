@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { randomBytes } from "node:crypto";
+import type { ClientSession } from "mongoose";
 import {
   getCountryName,
   getLaunchMarket,
@@ -59,6 +60,14 @@ import { seedBillingDefaults } from "./seed";
 
 type AnyDocument = Record<string, any>;
 
+export type ProviderBillingEventContext = {
+  eventId: string;
+  eventType: string;
+  occurredAt: Date;
+  periodStart?: Date;
+  periodEnd?: Date;
+};
+
 function positiveIntegerEnvironment(name: string, fallback: number): number {
   const value = Number(process.env[name]);
   return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
@@ -86,6 +95,15 @@ function identifier(value: unknown): string {
   return String(value ?? "");
 }
 
+function maskedSensitiveIdentifier(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    return undefined;
+  }
+  const normalized = value.trim();
+  const suffix = normalized.slice(-4);
+  return `••••${suffix}`;
+}
+
 export function publicPlan(plan: AnyDocument) {
   const source = typeof plan.toObject === "function" ? plan.toObject() : plan;
   return {
@@ -106,9 +124,14 @@ export async function ensureBillingCatalog(): Promise<void> {
   }
 }
 
-async function companyContext(companyId: string) {
+async function companyContext(
+  companyId: string,
+  session?: ClientSession,
+) {
   await dbConnect();
-  const company = await Company.findById(companyId);
+  const companyQuery = Company.findById(companyId);
+  if (session) companyQuery.session(session);
+  const company = await companyQuery;
   if (!company) {
     throw new BillingError(
       404,
@@ -130,10 +153,12 @@ async function companyContext(companyId: string) {
       "This company cannot use billing while its account is suspended.",
     );
   }
-  const verified = await BusinessVerification.exists({
+  const verifiedQuery = BusinessVerification.exists({
     companyId: company._id,
     verificationStatus: "VERIFIED",
   });
+  if (session) verifiedQuery.session(session);
+  const verified = await verifiedQuery;
   if (!verified) {
     throw new BillingError(
       403,
@@ -144,7 +169,9 @@ async function companyContext(companyId: string) {
 
   const assignedRegion = countryToBillingRegion(company.countryCode);
   const assignedCurrency = defaultCurrencyForRegion(assignedRegion);
-  let profile = await CompanyBillingProfile.findOne({ companyId });
+  const profileQuery = CompanyBillingProfile.findOne({ companyId });
+  if (session) profileQuery.session(session);
+  let profile = await profileQuery;
   if (!profile) {
     profile = await CompanyBillingProfile.findOneAndUpdate(
       { companyId: company._id },
@@ -156,19 +183,32 @@ async function companyContext(companyId: string) {
           regionOverridden: false,
         },
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
+      {
+        upsert: true,
+        new: true,
+        setDefaultsOnInsert: true,
+        ...(session ? { session } : {}),
+      },
     );
   } else if (
     !profile.regionOverridden &&
     (profile.assignedRegion !== assignedRegion ||
       profile.assignedCurrency !== assignedCurrency)
   ) {
+    const subscriptionQuery = Subscription.findOne({
+      companyId: company._id,
+    });
+    const pendingPaymentQuery = Payment.exists({
+      companyId: company._id,
+      status: { $in: ["PENDING", "TEST_PENDING", "PROCESSING"] },
+    });
+    if (session) {
+      subscriptionQuery.session(session);
+      pendingPaymentQuery.session(session);
+    }
     const [subscription, pendingPayment] = await Promise.all([
-      Subscription.findOne({ companyId: company._id }),
-      Payment.exists({
-        companyId: company._id,
-        status: { $in: ["PENDING", "TEST_PENDING"] },
-      }),
+      subscriptionQuery,
+      pendingPaymentQuery,
     ]);
     if (!pendingPayment && (!subscription || subscription.billingPeriod === "TRIAL")) {
       profile = await CompanyBillingProfile.findOneAndUpdate(
@@ -180,12 +220,16 @@ async function companyContext(companyId: string) {
             regionOverridden: false,
           },
         },
-        { new: true, runValidators: true },
+        {
+          new: true,
+          runValidators: true,
+          ...(session ? { session } : {}),
+        },
       );
       if (subscription?.billingPeriod === "TRIAL") {
         subscription.currency = assignedCurrency;
         subscription.assignedRegion = assignedRegion;
-        await subscription.save();
+        await subscription.save(session ? { session } : undefined);
       }
     }
   }
@@ -199,18 +243,20 @@ async function notifyCompany(
   message: string,
   subscriptionId?: string,
   metadata: Record<string, unknown> = {},
+  session?: ClientSession,
 ) {
-  const users = await User.find({
+  const userQuery = User.find({
     companyId,
     role: "COMPANY_ADMIN",
     status: "ACTIVE",
   })
     .select("_id email")
     .lean();
+  if (session) userQuery.session(session);
+  const users = await userQuery;
 
   if (users.length > 0) {
-    await Notification.insertMany(
-      users.map((user) => ({
+    const notifications = users.map((user) => ({
         companyId,
         userId: user._id,
         type: "BILLING",
@@ -226,31 +272,42 @@ async function notifyCompany(
         message,
         actionUrl: "/dashboard/billing",
         metadata: { billingEventType: eventType, ...metadata },
-      })),
-    );
+      }));
+    if (session) {
+      await Notification.insertMany(notifications, { session });
+    } else {
+      await Notification.insertMany(notifications);
+    }
   }
 
-  await Promise.allSettled(
-    users.map((user) => sendBillingEmail(user.email, title, message)),
-  );
-  await BillingEvent.create({
+  if (!session) {
+    await Promise.allSettled(
+      users.map((user) => sendBillingEmail(user.email, title, message)),
+    );
+  }
+  await new BillingEvent({
     companyId,
     subscriptionId,
     type: eventType,
     metadata,
-  });
+  }).save(session ? { session } : undefined);
 }
 
 export async function startTrialSubscription(
   companyId: string,
   actorId?: string,
+  session?: ClientSession,
 ) {
   await ensureBillingCatalog();
-  const existing = await Subscription.findOne({ companyId });
+  const existingQuery = Subscription.findOne({ companyId });
+  if (session) existingQuery.session(session);
+  const existing = await existingQuery;
   if (existing && existing.status !== "PENDING_PAYMENT") return existing;
 
-  const { company, profile } = await companyContext(companyId);
-  const plan = await Plan.findOne({ code: "FREE_TRIAL", active: true });
+  const { company, profile } = await companyContext(companyId, session);
+  const planQuery = Plan.findOne({ code: "FREE_TRIAL", active: true });
+  if (session) planQuery.session(session);
+  const plan = await planQuery;
   if (!plan) throw new Error("The Free Trial plan is unavailable.");
 
   const start = new Date();
@@ -273,10 +330,10 @@ export async function startTrialSubscription(
     subscription.provider = "MANUAL";
     subscription.assignedRegion = profile.assignedRegion;
     subscription.paymentStatus = "NOT_REQUIRED";
-    await subscription.save();
+    await subscription.save(session ? { session } : undefined);
   } else {
     try {
-      subscription = await Subscription.create({
+      subscription = new Subscription({
         companyId: company._id,
         planId: plan._id,
         billingPeriod: "TRIAL",
@@ -295,9 +352,12 @@ export async function startTrialSubscription(
         assignedRegion: profile.assignedRegion,
         paymentStatus: "NOT_REQUIRED",
       });
+      await subscription.save(session ? { session } : undefined);
     } catch (error) {
       if (isDuplicateKeyError(error)) {
-        const concurrent = await Subscription.findOne({ companyId });
+        const concurrentQuery = Subscription.findOne({ companyId });
+        if (session) concurrentQuery.session(session);
+        const concurrent = await concurrentQuery;
         if (concurrent) return concurrent;
       }
       throw error;
@@ -319,10 +379,15 @@ export async function startTrialSubscription(
         requestsUsed: 0,
       },
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
+    {
+      upsert: true,
+      new: true,
+      setDefaultsOnInsert: true,
+      ...(session ? { session } : {}),
+    },
   );
   company.dataRetentionDays = plan.limits.retentionDays;
-  await company.save();
+  await company.save(session ? { session } : undefined);
   await notifyCompany(
     companyId,
     "TRIAL_STARTED",
@@ -330,6 +395,7 @@ export async function startTrialSubscription(
     `Your ${plan.trialDays}-day trial includes ${plan.limits.monthlyRequests} secure location-request links.`,
     subscription._id.toString(),
     { actorId },
+    session,
   );
   return subscription;
 }
@@ -337,6 +403,7 @@ export async function startTrialSubscription(
 export async function synchronizeSubscriptionState(
   subscription: AnyDocument,
   now = new Date(),
+  session?: ClientSession,
 ) {
   const nextStatus = lifecycleStatus(
     {
@@ -355,7 +422,7 @@ export async function synchronizeSubscriptionState(
   if (nextStatus === "EXPIRED" || nextStatus === "SUSPENDED") {
     subscription.renewalDate = undefined;
   }
-  await subscription.save();
+  await subscription.save(session ? { session } : undefined);
   const type =
     nextStatus === "EXPIRED" && previous === "TRIALING"
       ? "TRIAL_EXPIRED"
@@ -370,13 +437,20 @@ export async function synchronizeSubscriptionState(
       ? "The payment grace period ended. New location requests are now restricted."
       : `Your subscription is now ${nextStatus.toLowerCase().replaceAll("_", " ")}.`,
     identifier(subscription._id),
+    {},
+    session,
   );
   return subscription;
 }
 
-async function subscriptionWithPlan(companyId: string) {
+async function subscriptionWithPlan(
+  companyId: string,
+  session?: ClientSession,
+) {
   await ensureBillingCatalog();
-  const subscription = await Subscription.findOne({ companyId });
+  const subscriptionQuery = Subscription.findOne({ companyId });
+  if (session) subscriptionQuery.session(session);
+  const subscription = await subscriptionQuery;
   if (!subscription) {
     throw new BillingError(
       409,
@@ -384,8 +458,10 @@ async function subscriptionWithPlan(companyId: string) {
       "Activate an eligible free trial or choose a paid base plan before using subscription features.",
     );
   }
-  await synchronizeSubscriptionState(subscription);
-  const plan = await Plan.findById(subscription.planId);
+  await synchronizeSubscriptionState(subscription, new Date(), session);
+  const planQuery = Plan.findById(subscription.planId);
+  if (session) planQuery.session(session);
+  const plan = await planQuery;
   if (!plan) {
     throw new BillingError(
       409,
@@ -470,13 +546,16 @@ async function activeAddOnRemaining(
   companyId: string,
   subscriptionId: string,
   now = new Date(),
+  session?: ClientSession,
 ) {
-  const items = await PurchasedAddOn.find({
+  const query = PurchasedAddOn.find({
     companyId,
     subscriptionId,
     status: "ACTIVE",
     expiresAt: { $gt: now },
   }).sort({ expiresAt: 1 });
+  if (session) query.session(session);
+  const items = await query;
   return {
     items,
     remaining: items.reduce(
@@ -491,6 +570,7 @@ export async function getOrCreateCurrentUsage(
   subscription: AnyDocument,
   plan: AnyDocument,
   now = new Date(),
+  session?: ClientSession,
 ) {
   const window = usageWindow(
     new Date(subscription.currentPeriodStart),
@@ -499,16 +579,19 @@ export async function getOrCreateCurrentUsage(
     now,
     Boolean(plan.limits.yearlyPooledRequests),
   );
-  let usage = await SubscriptionUsage.findOne({
+  const usageQuery = SubscriptionUsage.findOne({
     subscriptionId: subscription._id,
     billingCycleStart: window.start,
   }).select("+consumptionKeys");
+  if (session) usageQuery.session(session);
+  let usage = await usageQuery;
   const addOnBaseEligible = addOnEligibility(subscription, plan, now).allowed;
   const addOns = addOnBaseEligible
     ? await activeAddOnRemaining(
         identifier(subscription.companyId),
         identifier(subscription._id),
         now,
+        session,
       )
     : { items: [], remaining: 0 };
   const addOnEntitlement = addOnBaseEligible
@@ -535,7 +618,12 @@ export async function getOrCreateCurrentUsage(
           addOnRequests: addOnEntitlement,
         },
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
+      {
+        upsert: true,
+        new: true,
+        setDefaultsOnInsert: true,
+        ...(session ? { session } : {}),
+      },
     ).select("+consumptionKeys");
   } else if (
     usage.addOnRequests !==
@@ -547,7 +635,7 @@ export async function getOrCreateCurrentUsage(
       addOnBaseEligible
         ? addOns.remaining + usage.addOnRequestsUsed
         : 0;
-    await usage.save();
+    await usage.save(session ? { session } : undefined);
   }
   return usage;
 }
@@ -643,9 +731,20 @@ export async function getRetentionDays(companyId: string): Promise<number> {
   return Number(plan.limits.retentionDays);
 }
 
-export async function canCreateLocationRequest(companyId: string) {
-  const { subscription, plan } = await subscriptionWithPlan(companyId);
-  const usage = await getOrCreateCurrentUsage(subscription, plan);
+export async function canCreateLocationRequest(
+  companyId: string,
+  session?: ClientSession,
+) {
+  const { subscription, plan } = await subscriptionWithPlan(
+    companyId,
+    session,
+  );
+  const usage = await getOrCreateCurrentUsage(
+    subscription,
+    plan,
+    new Date(),
+    session,
+  );
   const result = canConsumeRequest({
     lifecycle: subscription,
     usage,
@@ -673,6 +772,7 @@ export async function consumeLocationRequest(
   companyId: string,
   idempotencyKey: string,
   metadata: Record<string, unknown> = {},
+  session?: ClientSession,
 ) {
   if (!idempotencyKey || idempotencyKey.length > 200) {
     throw new BillingError(
@@ -681,7 +781,7 @@ export async function consumeLocationRequest(
       "A valid request idempotency key is required.",
     );
   }
-  const check = await canCreateLocationRequest(companyId);
+  const check = await canCreateLocationRequest(companyId, session);
   if (!check.allowed) {
     throw new BillingError(
       409,
@@ -707,14 +807,16 @@ export async function consumeLocationRequest(
       $inc: { requestsUsed: 1 },
       $addToSet: { consumptionKeys: idempotencyKey },
     },
-    { new: true },
+    { new: true, ...(session ? { session } : {}) },
   ).select("+consumptionKeys");
 
   if (!usage) {
-    const duplicate = await SubscriptionUsage.findOne({
+    const duplicateQuery = SubscriptionUsage.findOne({
       _id: check.usage._id,
       consumptionKeys: idempotencyKey,
     }).select("+consumptionKeys");
+    if (session) duplicateQuery.session(session);
+    const duplicate = await duplicateQuery;
     if (duplicate) {
       return {
         usage: duplicate,
@@ -741,12 +843,14 @@ export async function consumeLocationRequest(
   const overageRequests = getOverageRequestsFromUsage(usage);
   usage.addOnRequestsUsed = addOnUsed;
   usage.overageRequests = overageRequests;
-  await usage.save();
+  await usage.save(session ? { session } : undefined);
 
   if (addOnUsed > check.usage.addOnRequestsUsed) {
     const addOns = await activeAddOnRemaining(
       companyId,
       identifier(check.subscription._id),
+      new Date(),
+      session,
     );
     const item = addOns.items.find(
       (candidate) => candidate.requestsUsed < candidate.requestsPurchased,
@@ -756,17 +860,17 @@ export async function consumeLocationRequest(
       if (item.requestsUsed >= item.requestsPurchased) {
         item.status = "EXHAUSTED";
       }
-      await item.save();
+      await item.save(session ? { session } : undefined);
     }
   }
 
-  await BillingEvent.create({
+  await new BillingEvent({
     companyId,
     subscriptionId: check.subscription._id,
     type: "REQUEST_LINK_CREATED",
     idempotencyKey,
     metadata: { ...metadata, overage: overageRequests > 0 },
-  });
+  }).save(session ? { session } : undefined);
 
   const beforeThreshold = usageWarningThreshold(
     usagePercentage({ ...usage.toObject(), requestsUsed: previousUsed }),
@@ -781,6 +885,8 @@ export async function consumeLocationRequest(
         ? "Your included request allowance is exhausted."
         : `Your company has used ${afterThreshold}% of this billing cycle's request allowance.`,
       identifier(check.subscription._id),
+      {},
+      session,
     );
   }
 
@@ -789,13 +895,15 @@ export async function consumeLocationRequest(
     usage.requestsUsed >= usage.includedRequests
   ) {
     check.subscription.status = "EXPIRED";
-    await check.subscription.save();
+    await check.subscription.save(session ? { session } : undefined);
     await notifyCompany(
       companyId,
       "TRIAL_EXPIRED",
       "Your free trial request allowance is exhausted",
       "Upgrade to create more location requests. Existing records remain visible under your retention policy.",
       identifier(check.subscription._id),
+      {},
+      session,
     );
   }
   return {
@@ -1208,14 +1316,24 @@ async function createInvoiceForPayment(
   payment: AnyDocument,
   subscription: AnyDocument,
   plan: AnyDocument,
+  options: {
+    session?: ClientSession;
+    company?: AnyDocument;
+    profile?: AnyDocument;
+  } = {},
 ) {
+  const { session } = options;
   if (payment.invoiceId) {
-    const existing = await Invoice.findById(payment.invoiceId);
+    const existingQuery = Invoice.findById(payment.invoiceId);
+    if (session) existingQuery.session(session);
+    const existing = await existingQuery;
     if (existing) return existing;
   }
-  const { company, profile } = await companyContext(
-    identifier(payment.companyId),
-  );
+  const context =
+    options.company && options.profile
+      ? { company: options.company, profile: options.profile }
+      : await companyContext(identifier(payment.companyId));
+  const { company, profile } = context;
   const isAddOn = payment.purpose === "ADD_ON";
   const isOverage = payment.purpose === "OVERAGE";
   const baseAmount =
@@ -1223,8 +1341,9 @@ async function createInvoiceForPayment(
       ? 0
       : Number(payment.metadata?.subtotal ?? payment.amount ?? 0);
   const discount = Number(payment.metadata?.discount ?? 0);
-  const invoice = await Invoice.create({
+  const [invoice] = await Invoice.create([{
     invoiceNumber: invoiceNumber(),
+    paymentId: payment._id,
     companyId: company._id,
     subscriptionId: subscription._id,
     companyName: company.name,
@@ -1245,23 +1364,23 @@ async function createInvoiceForPayment(
     paymentReference: payment.transactionReference,
     taxConfigurationReviewed: profile.taxConfigurationReviewed,
     isTest: payment.isTest,
-  });
+  }], session ? { session } : undefined);
 
-  await InvoiceItem.create({
-    invoiceId: invoice._id,
-    companyId: company._id,
-    type: isAddOn ? "ADD_ON" : isOverage ? "OVERAGE" : "PLAN",
-    description: isAddOn
-      ? String(payment.metadata?.packName ?? "Additional request pack")
-      : isOverage
-        ? "Usage overage"
-        : `${plan.name} subscription`,
-    quantity: 1,
-    unitAmount: isAddOn || isOverage ? payment.amount : baseAmount,
-    amount: isAddOn || isOverage ? payment.amount : baseAmount,
-  });
+  const invoiceItems = [{
+      invoiceId: invoice._id,
+      companyId: company._id,
+      type: isAddOn ? "ADD_ON" : isOverage ? "OVERAGE" : "PLAN",
+      description: isAddOn
+        ? String(payment.metadata?.packName ?? "Additional request pack")
+        : isOverage
+          ? "Usage overage"
+          : `${plan.name} subscription`,
+      quantity: 1,
+      unitAmount: isAddOn || isOverage ? payment.amount : baseAmount,
+      amount: isAddOn || isOverage ? payment.amount : baseAmount,
+    }];
   if (discount > 0) {
-    await InvoiceItem.create({
+    invoiceItems.push({
       invoiceId: invoice._id,
       companyId: company._id,
       type: "DISCOUNT",
@@ -1271,8 +1390,13 @@ async function createInvoiceForPayment(
       amount: -discount,
     });
   }
+  if (session) {
+    await InvoiceItem.insertMany(invoiceItems, { session });
+  } else {
+    await InvoiceItem.insertMany(invoiceItems);
+  }
   payment.invoiceId = invoice._id;
-  await payment.save();
+  await payment.save(session ? { session } : undefined);
   return invoice;
 }
 
@@ -1280,6 +1404,7 @@ async function redeemPaymentCoupon(
   payment: AnyDocument,
   subscription: AnyDocument,
   invoice: AnyDocument,
+  session?: ClientSession,
 ) {
   if (!payment.couponId) return;
   const coupon = await Coupon.findOneAndUpdate(
@@ -1294,7 +1419,7 @@ async function redeemPaymentCoupon(
       },
     },
     { $inc: { redemptionCount: 1 } },
-    { new: true },
+    { new: true, ...(session ? { session } : {}) },
   );
   if (!coupon) {
     throw new BillingError(
@@ -1303,44 +1428,122 @@ async function redeemPaymentCoupon(
       "The promotional code became unavailable before payment completed.",
     );
   }
-  await CouponRedemption.create({
+  await new CouponRedemption({
     couponId: coupon._id,
+    paymentId: payment._id,
     companyId: payment.companyId,
     subscriptionId: subscription._id,
     invoiceId: invoice._id,
     discountAmount: Number(payment.metadata?.discount ?? 0),
     requestCredits: Number(payment.metadata?.requestCredits ?? 0),
     trialDaysAdded: Number(payment.metadata?.trialDays ?? 0),
-  });
+  }).save(session ? { session } : undefined);
+}
+
+async function completedPaymentResult(payment: AnyDocument) {
+  const [subscription, invoice, purchased] = await Promise.all([
+    Subscription.findById(payment.subscriptionId),
+    payment.invoiceId
+      ? Invoice.findById(payment.invoiceId)
+      : Invoice.findOne({ paymentId: payment._id }),
+    payment.purpose === "ADD_ON"
+      ? PurchasedAddOn.findOne({ paymentId: payment._id })
+      : Promise.resolve(null),
+  ]);
+  return {
+    payment,
+    subscription,
+    invoice,
+    ...(purchased ? { purchased } : {}),
+    duplicate: true,
+  };
 }
 
 export async function completePayment(
-  payment: AnyDocument,
+  suppliedPayment: AnyDocument,
   providerReference?: string,
   providerSubscriptionId?: string,
+  providerEvent?: ProviderBillingEventContext,
 ) {
-  await dbConnect();
-  if (payment.status === "COMPLETED") {
-    return {
-      payment,
-      subscription: await Subscription.findById(payment.subscriptionId),
-      invoice: payment.invoiceId
-        ? await Invoice.findById(payment.invoiceId)
-        : null,
-      duplicate: true,
-    };
-  }
-  const subscription = await Subscription.findOne({
-    _id: payment.subscriptionId,
-    companyId: payment.companyId,
-  });
-  if (!subscription) {
+  const database = await dbConnect();
+  await Promise.all([
+    Payment.init(),
+    Invoice.init(),
+    CouponRedemption.init(),
+    PurchasedAddOn.init(),
+    SubscriptionChange.init(),
+  ]);
+  const suppliedId = suppliedPayment?._id;
+  if (!suppliedId) {
     throw new BillingError(
-      409,
-      "SUBSCRIPTION_NOT_FOUND",
-      "Payment subscription is unavailable.",
+      404,
+      "PAYMENT_NOT_FOUND",
+      "Payment could not be completed.",
     );
   }
+
+  const existing = await Payment.findById(suppliedId);
+  if (!existing) {
+    throw new BillingError(
+      404,
+      "PAYMENT_NOT_FOUND",
+      "Payment could not be completed.",
+    );
+  }
+  if (existing.status === "COMPLETED") {
+    return completedPaymentResult(existing);
+  }
+
+  const leaseId = randomBytes(24).toString("base64url");
+  const processingStartedAt = new Date();
+  const staleLeaseAt = new Date(
+    processingStartedAt.getTime() - 5 * 60 * 1_000,
+  );
+  const payment = await Payment.findOneAndUpdate(
+    {
+      _id: existing._id,
+      $or: [
+        { status: { $in: ["PENDING", "TEST_PENDING", "FAILED"] } },
+        { status: "PROCESSING", processingStartedAt: { $lt: staleLeaseAt } },
+      ],
+    },
+    {
+      $set: {
+        status: "PROCESSING",
+        processingStartedAt,
+        processingLeaseId: leaseId,
+        ...(providerReference ? { providerPaymentId: providerReference } : {}),
+        ...(providerSubscriptionId
+          ? { providerSubscriptionId }
+          : {}),
+        ...(providerEvent
+          ? {
+              providerEventId: providerEvent.eventId,
+              providerEventType: providerEvent.eventType,
+              providerEventOccurredAt: providerEvent.occurredAt,
+              providerPeriodStart: providerEvent.periodStart,
+              providerPeriodEnd: providerEvent.periodEnd,
+            }
+          : {}),
+      },
+      $unset: { failedAt: "" },
+      ...(providerEvent ? { $inc: { providerEventVersion: 1 } } : {}),
+    },
+    { new: true },
+  ).select("+processingLeaseId");
+
+  if (!payment) {
+    const current = await Payment.findById(existing._id);
+    if (current?.status === "COMPLETED") {
+      return completedPaymentResult(current);
+    }
+    throw new BillingError(
+      409,
+      "PAYMENT_PROCESSING",
+      "This payment is already being finalized. A verified webhook retry will recover it safely.",
+    );
+  }
+
   const { company: billingCompany, profile: billingProfile } =
     await companyContext(identifier(payment.companyId));
   const checkoutRegion = String(payment.metadata?.region ?? "");
@@ -1353,207 +1556,366 @@ export async function completePayment(
       checkoutRegion !== billingProfile.assignedRegion) ||
     (checkoutCountry !== "" &&
       checkoutCountry !== billingCompany.countryCode);
-  if (billingAssignmentChanged) {
-    payment.status = "FAILED";
-    payment.providerPaymentId =
-      providerReference ?? payment.providerPaymentId;
-    payment.metadata = {
-      ...payment.metadata,
-      manualReviewRequired: true,
-      completionFailure: "BILLING_ASSIGNMENT_CHANGED",
-      currentCountry: billingCompany.countryCode,
-      currentRegion: billingProfile.assignedRegion,
-      currentCurrency: billingProfile.assignedCurrency,
-    };
-    await payment.save();
-    await BillingEvent.create({
-      companyId: payment.companyId,
-      subscriptionId: subscription._id,
-      type: "PAYMENT_BILLING_ASSIGNMENT_MISMATCH",
-      amount: payment.amount,
-      currency: payment.currency,
-      metadata: {
-        paymentId: identifier(payment._id),
-        providerReference,
-        manualReviewRequired: true,
-      },
+
+  let result: AnyDocument | null = null;
+  let committedTitle = "";
+  let committedMessage = "";
+  let assignmentMismatch = false;
+  const transaction = await database.startSession();
+  try {
+    await transaction.withTransaction(async () => {
+      const claimedPayment = await Payment.findOne({
+        _id: payment._id,
+        status: "PROCESSING",
+        processingLeaseId: leaseId,
+      })
+        .select("+processingLeaseId")
+        .session(transaction);
+      if (!claimedPayment) {
+        throw new BillingError(
+          409,
+          "PAYMENT_PROCESSING_LEASE_LOST",
+          "Payment finalization was safely taken over by another verified event.",
+        );
+      }
+      const subscription = await Subscription.findOne({
+        _id: claimedPayment.subscriptionId,
+        companyId: claimedPayment.companyId,
+      }).session(transaction);
+      if (!subscription) {
+        throw new BillingError(
+          409,
+          "SUBSCRIPTION_NOT_FOUND",
+          "Payment subscription is unavailable.",
+        );
+      }
+      if (subscription.status === "CANCELLED") {
+        throw new BillingError(
+          409,
+          "SUBSCRIPTION_CANCELLED",
+          "A completed cancellation cannot be reactivated by a late payment event.",
+        );
+      }
+      if (
+        providerEvent &&
+        subscription.providerLifecycleEventAt &&
+        new Date(subscription.providerLifecycleEventAt).getTime() >
+          providerEvent.occurredAt.getTime()
+      ) {
+        throw new BillingError(
+          409,
+          "STALE_PROVIDER_EVENT",
+          "An older payment event cannot overwrite newer subscription state.",
+        );
+      }
+
+      if (billingAssignmentChanged) {
+        claimedPayment.status = "FAILED";
+        claimedPayment.failedAt = new Date();
+        claimedPayment.processingLeaseId = undefined;
+        claimedPayment.processingStartedAt = undefined;
+        claimedPayment.metadata = {
+          ...claimedPayment.metadata,
+          manualReviewRequired: true,
+          completionFailure: "BILLING_ASSIGNMENT_CHANGED",
+          currentCountry: billingCompany.countryCode,
+          currentRegion: billingProfile.assignedRegion,
+          currentCurrency: billingProfile.assignedCurrency,
+        };
+        await claimedPayment.save({ session: transaction });
+        await new BillingEvent({
+          companyId: claimedPayment.companyId,
+          subscriptionId: subscription._id,
+          type: "PAYMENT_BILLING_ASSIGNMENT_MISMATCH",
+          amount: claimedPayment.amount,
+          currency: claimedPayment.currency,
+          metadata: {
+            paymentId: identifier(claimedPayment._id),
+            providerReference,
+            manualReviewRequired: true,
+          },
+        }).save({ session: transaction });
+        assignmentMismatch = true;
+        return;
+      }
+
+      const now = new Date();
+      if (claimedPayment.purpose === "ADD_ON") {
+        const plan = await Plan.findById(subscription.planId).session(
+          transaction,
+        );
+        if (!plan) {
+          throw new BillingError(
+            409,
+            "PLAN_UNAVAILABLE",
+            "The assigned subscription plan is unavailable.",
+          );
+        }
+        requireAddOnEligibility(subscription, plan);
+        const pack = await AddOnPack.findOne({
+          _id: claimedPayment.targetAddOnPackId,
+          active: true,
+          currency: claimedPayment.currency,
+        }).session(transaction);
+        if (!pack) {
+          throw new BillingError(
+            409,
+            "ADD_ON_NOT_FOUND",
+            "Request pack is unavailable.",
+          );
+        }
+        requirePackEligibility(pack, plan);
+        const [purchased] = await PurchasedAddOn.create(
+          [
+            {
+              companyId: claimedPayment.companyId,
+              subscriptionId: subscription._id,
+              addOnPackId: pack._id,
+              requestsPurchased: pack.requests,
+              requestsUsed: 0,
+              price: claimedPayment.amount,
+              currency: claimedPayment.currency,
+              purchasedAt: now,
+              expiresAt: addDays(now, pack.expiryDays),
+              status: "ACTIVE",
+              paymentId: claimedPayment._id,
+              isTest: claimedPayment.isTest,
+            },
+          ],
+          { session: transaction },
+        );
+        await getOrCreateCurrentUsage(
+          subscription,
+          plan,
+          now,
+          transaction,
+        );
+        claimedPayment.status = "COMPLETED";
+        claimedPayment.completedAt = now;
+        claimedPayment.processingLeaseId = undefined;
+        claimedPayment.processingStartedAt = undefined;
+        await claimedPayment.save({ session: transaction });
+        const invoice = await createInvoiceForPayment(
+          claimedPayment,
+          subscription,
+          plan,
+          {
+            session: transaction,
+            company: billingCompany,
+            profile: billingProfile,
+          },
+        );
+        committedTitle = "Additional request pack activated";
+        committedMessage = `${pack.requests.toLocaleString()} additional requests are now available until ${new Date(purchased.expiresAt).toLocaleDateString()}.`;
+        await notifyCompany(
+          identifier(claimedPayment.companyId),
+          "ADD_ON_PURCHASED",
+          committedTitle,
+          committedMessage,
+          identifier(subscription._id),
+          { isTest: claimedPayment.isTest },
+          transaction,
+        );
+        result = {
+          payment: claimedPayment,
+          subscription,
+          invoice,
+          purchased,
+          duplicate: false,
+        };
+        return;
+      }
+
+      const plan = await Plan.findById(
+        claimedPayment.targetPlanId,
+      ).session(transaction);
+      if (!plan) {
+        throw new BillingError(
+          409,
+          "PLAN_NOT_FOUND",
+          "The paid subscription plan is unavailable.",
+        );
+      }
+      const wasPaidUpgrade =
+        claimedPayment.purpose === "UPGRADE" &&
+        subscription.status !== "TRIALING" &&
+        new Date(subscription.currentPeriodEnd).getTime() > now.getTime();
+      const period = claimedPayment.targetBillingPeriod as
+        | "MONTHLY"
+        | "ANNUAL";
+      const previousPlanId = subscription.planId;
+
+      subscription.planId = plan._id;
+      subscription.billingPeriod = period;
+      subscription.currency = claimedPayment.currency;
+      subscription.assignedRegion = String(
+        claimedPayment.metadata?.region ?? subscription.assignedRegion,
+      );
+      subscription.basePrice = Number(
+        claimedPayment.metadata?.fullPrice ?? claimedPayment.amount,
+      );
+      subscription.discount = Number(claimedPayment.metadata?.discount ?? 0);
+      subscription.tax = Number(claimedPayment.metadata?.tax ?? 0);
+      subscription.finalPayableAmount = claimedPayment.amount;
+      subscription.currentPeriodStart = wasPaidUpgrade
+        ? subscription.currentPeriodStart
+        : now;
+      subscription.currentPeriodEnd = wasPaidUpgrade
+        ? subscription.currentPeriodEnd
+        : billingPeriodEnd(now, period);
+      subscription.renewalDate = subscription.currentPeriodEnd;
+      subscription.trialStart = undefined;
+      subscription.trialEnd = undefined;
+      subscription.status = "ACTIVE";
+      subscription.provider = claimedPayment.provider;
+      subscription.providerSubscriptionId =
+        providerSubscriptionId ??
+        claimedPayment.providerSubscriptionId ??
+        subscription.providerSubscriptionId;
+      subscription.paymentStatus = "PAID";
+      subscription.couponId = claimedPayment.couponId;
+      subscription.cancelAtPeriodEnd = false;
+      subscription.cancellationDate = undefined;
+      subscription.gracePeriodEnd = undefined;
+      if (providerEvent) {
+        subscription.providerLifecycleEventId = providerEvent.eventId;
+        subscription.providerLifecycleEventType = providerEvent.eventType;
+        subscription.providerLifecycleEventAt = providerEvent.occurredAt;
+        subscription.providerLifecycleVersion =
+          Number(subscription.providerLifecycleVersion ?? 0) + 1;
+        subscription.providerPeriodStart = providerEvent.periodStart;
+        subscription.providerPeriodEnd = providerEvent.periodEnd;
+      }
+      await subscription.save({ session: transaction });
+
+      const usage = await getOrCreateCurrentUsage(
+        subscription,
+        plan,
+        now,
+        transaction,
+      );
+      usage.includedRequests = effectiveLimit(
+        subscription,
+        plan,
+        "monthlyRequests",
+      );
+      usage.manualAdjustment += Number(
+        claimedPayment.metadata?.requestCredits ?? 0,
+      );
+      await usage.save({ session: transaction });
+      await Company.updateOne(
+        { _id: claimedPayment.companyId },
+        { $set: { dataRetentionDays: plan.limits.retentionDays } },
+        { session: transaction },
+      );
+
+      claimedPayment.status = "COMPLETED";
+      claimedPayment.completedAt = now;
+      claimedPayment.processingLeaseId = undefined;
+      claimedPayment.processingStartedAt = undefined;
+      await claimedPayment.save({ session: transaction });
+      const invoice = await createInvoiceForPayment(
+        claimedPayment,
+        subscription,
+        plan,
+        {
+          session: transaction,
+          company: billingCompany,
+          profile: billingProfile,
+        },
+      );
+      await redeemPaymentCoupon(
+        claimedPayment,
+        subscription,
+        invoice,
+        transaction,
+      );
+      await SubscriptionChange.create(
+        [
+          {
+            paymentId: claimedPayment._id,
+            companyId: claimedPayment.companyId,
+            subscriptionId: subscription._id,
+            fromPlanId: previousPlanId,
+            toPlanId: plan._id,
+            type:
+              claimedPayment.purpose === "UPGRADE" ? "UPGRADE" : "MANUAL",
+            effectiveAt: now,
+            status: "APPLIED",
+            proratedAmount:
+              claimedPayment.purpose === "UPGRADE"
+                ? claimedPayment.amount
+                : 0,
+            currency: claimedPayment.currency,
+          },
+        ],
+        { session: transaction },
+      );
+      committedTitle =
+        claimedPayment.purpose === "UPGRADE"
+          ? `Upgraded to ${plan.name}`
+          : "Payment successful";
+      committedMessage = `${plan.name} is active through ${new Date(subscription.currentPeriodEnd).toLocaleDateString()}.${claimedPayment.isTest ? " This was a test transaction." : ""}`;
+      await notifyCompany(
+        identifier(claimedPayment.companyId),
+        claimedPayment.purpose === "UPGRADE"
+          ? "SUBSCRIPTION_UPGRADED"
+          : "PAYMENT_SUCCESSFUL",
+        committedTitle,
+        committedMessage,
+        identifier(subscription._id),
+        {
+          isTest: claimedPayment.isTest,
+          invoiceId: identifier(invoice._id),
+        },
+        transaction,
+      );
+      result = {
+        payment: claimedPayment,
+        subscription,
+        invoice,
+        usage,
+        duplicate: false,
+      };
     });
+  } finally {
+    await transaction.endSession();
+  }
+
+  if (assignmentMismatch) {
     throw new BillingError(
       409,
       "BILLING_ASSIGNMENT_CHANGED",
       "Billing country changed after checkout began. The payment requires manual review before activation.",
     );
   }
-
-  if (payment.purpose === "ADD_ON") {
-    const plan = await Plan.findById(subscription.planId);
-    if (!plan) {
-      throw new BillingError(
-        409,
-        "PLAN_UNAVAILABLE",
-        "The assigned subscription plan is unavailable.",
-      );
+  if (!result) {
+    const current = await Payment.findById(payment._id);
+    if (current?.status === "COMPLETED") {
+      return completedPaymentResult(current);
     }
-    requireAddOnEligibility(subscription, plan);
-    const pack = await AddOnPack.findOne({
-      _id: payment.targetAddOnPackId,
-      active: true,
-      currency: payment.currency,
-    });
-    if (!pack) {
-      throw new BillingError(
-        409,
-        "ADD_ON_NOT_FOUND",
-        "Request pack is unavailable.",
-      );
-    }
-    requirePackEligibility(pack, plan);
-    let purchased = await PurchasedAddOn.findOne({ paymentId: payment._id });
-    if (!purchased) {
-      purchased = await PurchasedAddOn.create({
-        companyId: payment.companyId,
-        subscriptionId: subscription._id,
-        addOnPackId: pack._id,
-        requestsPurchased: pack.requests,
-        requestsUsed: 0,
-        price: payment.amount,
-        currency: payment.currency,
-        purchasedAt: new Date(),
-        expiresAt: addDays(new Date(), pack.expiryDays),
-        status: "ACTIVE",
-        paymentId: payment._id,
-        isTest: payment.isTest,
-      });
-      await getOrCreateCurrentUsage(subscription, plan);
-    }
-    payment.status = "COMPLETED";
-    payment.providerPaymentId =
-      providerReference ?? payment.providerPaymentId;
-    await payment.save();
-    const invoice = await createInvoiceForPayment(
-      payment,
-      subscription,
-      plan,
-    );
-    await notifyCompany(
-      identifier(payment.companyId),
-      "ADD_ON_PURCHASED",
-      "Additional request pack activated",
-      `${pack.requests.toLocaleString()} additional requests are now available until ${new Date(purchased.expiresAt).toLocaleDateString()}.`,
-      identifier(subscription._id),
-      { isTest: payment.isTest },
-    );
-    return {
-      payment,
-      subscription,
-      invoice,
-      purchased,
-      duplicate: false,
-    };
-  }
-
-  const plan = await Plan.findById(payment.targetPlanId);
-  if (!plan) {
     throw new BillingError(
-      409,
-      "PLAN_NOT_FOUND",
-      "The paid subscription plan is unavailable.",
+      503,
+      "PAYMENT_COMPLETION_FAILED",
+      "Payment finalization did not commit. The verified provider event can be retried safely.",
     );
   }
-  const now = new Date();
-  const wasPaidUpgrade =
-    payment.purpose === "UPGRADE" &&
-    subscription.status !== "TRIALING" &&
-    new Date(subscription.currentPeriodEnd).getTime() > now.getTime();
-  const period = payment.targetBillingPeriod as "MONTHLY" | "ANNUAL";
-  const previousPlanId = subscription.planId;
 
-  subscription.planId = plan._id;
-  subscription.billingPeriod = period;
-  subscription.currency = payment.currency;
-  subscription.assignedRegion = String(
-    payment.metadata?.region ?? subscription.assignedRegion,
-  );
-  subscription.basePrice = Number(
-    payment.metadata?.fullPrice ?? payment.amount,
-  );
-  subscription.discount = Number(payment.metadata?.discount ?? 0);
-  subscription.tax = Number(payment.metadata?.tax ?? 0);
-  subscription.finalPayableAmount = payment.amount;
-  subscription.currentPeriodStart = wasPaidUpgrade
-    ? subscription.currentPeriodStart
-    : now;
-  subscription.currentPeriodEnd = wasPaidUpgrade
-    ? subscription.currentPeriodEnd
-    : billingPeriodEnd(now, period);
-  subscription.renewalDate = subscription.currentPeriodEnd;
-  subscription.trialStart = undefined;
-  subscription.trialEnd = undefined;
-  subscription.status = "ACTIVE";
-  subscription.provider = payment.provider;
-  subscription.providerSubscriptionId =
-    providerSubscriptionId ??
-    payment.providerSubscriptionId ??
-    subscription.providerSubscriptionId;
-  subscription.paymentStatus = "PAID";
-  subscription.couponId = payment.couponId;
-  subscription.cancelAtPeriodEnd = false;
-  subscription.cancellationDate = undefined;
-  subscription.gracePeriodEnd = undefined;
-  await subscription.save();
-
-  const usage = await getOrCreateCurrentUsage(subscription, plan);
-  usage.includedRequests = effectiveLimit(
-    subscription,
-    plan,
-    "monthlyRequests",
-  );
-  usage.manualAdjustment += Number(
-    payment.metadata?.requestCredits ?? 0,
-  );
-  await usage.save();
-  await Company.updateOne(
-    { _id: payment.companyId },
-    { $set: { dataRetentionDays: plan.limits.retentionDays } },
-  );
-
-  payment.status = "COMPLETED";
-  payment.providerPaymentId =
-    providerReference ?? payment.providerPaymentId;
-  if (providerSubscriptionId) {
-    payment.providerSubscriptionId = providerSubscriptionId;
+  if (committedTitle && committedMessage) {
+    const admins = await User.find({
+      companyId: payment.companyId,
+      role: "COMPANY_ADMIN",
+      status: "ACTIVE",
+    })
+      .select("email")
+      .lean();
+    await Promise.allSettled(
+      admins.map((admin) =>
+        sendBillingEmail(admin.email, committedTitle, committedMessage),
+      ),
+    );
   }
-  await payment.save();
-  const invoice = await createInvoiceForPayment(
-    payment,
-    subscription,
-    plan,
-  );
-  await redeemPaymentCoupon(payment, subscription, invoice);
-  await SubscriptionChange.create({
-    companyId: payment.companyId,
-    subscriptionId: subscription._id,
-    fromPlanId: previousPlanId,
-    toPlanId: plan._id,
-    type: payment.purpose === "UPGRADE" ? "UPGRADE" : "MANUAL",
-    effectiveAt: now,
-    status: "APPLIED",
-    proratedAmount: payment.purpose === "UPGRADE" ? payment.amount : 0,
-    currency: payment.currency,
-  });
-  await notifyCompany(
-    identifier(payment.companyId),
-    payment.purpose === "UPGRADE"
-      ? "SUBSCRIPTION_UPGRADED"
-      : "PAYMENT_SUCCESSFUL",
-    payment.purpose === "UPGRADE"
-      ? `Upgraded to ${plan.name}`
-      : "Payment successful",
-    `${plan.name} is active through ${new Date(subscription.currentPeriodEnd).toLocaleDateString()}.${payment.isTest ? " This was a test transaction." : ""}`,
-    identifier(subscription._id),
-    { isTest: payment.isTest, invoiceId: identifier(invoice._id) },
-  );
-  return { payment, subscription, invoice, usage, duplicate: false };
+  return result;
 }
 
 export async function completeTestPayment(
@@ -1565,7 +1927,7 @@ export async function completeTestPayment(
     companyId,
     provider: "TEST",
     providerCheckoutId: checkoutId,
-    status: { $in: ["TEST_PENDING", "COMPLETED"] },
+    status: { $in: ["TEST_PENDING", "PROCESSING", "FAILED", "COMPLETED"] },
     isTest: true,
   });
   if (!payment) {
@@ -1587,6 +1949,7 @@ export async function completeProviderPayment(
   checkoutId: string,
   providerPaymentId: string,
   providerSubscriptionId?: string,
+  providerEvent?: ProviderBillingEventContext,
 ) {
   await dbConnect();
   const payment = await Payment.findOne({
@@ -1595,13 +1958,14 @@ export async function completeProviderPayment(
       { providerCheckoutId: checkoutId },
       { providerSubscriptionId: checkoutId },
     ],
-    status: { $in: ["PENDING", "FAILED", "COMPLETED"] },
+    status: { $in: ["PENDING", "PROCESSING", "FAILED", "COMPLETED"] },
   });
   if (!payment) return null;
   return completePayment(
     payment,
     providerPaymentId,
     providerSubscriptionId,
+    providerEvent,
   );
 }
 
@@ -1611,6 +1975,7 @@ export async function renewProviderSubscription(input: {
   providerPaymentId: string;
   amount?: number;
   currency?: string;
+  providerEvent?: ProviderBillingEventContext;
 }) {
   await dbConnect();
   if (
@@ -1626,6 +1991,15 @@ export async function renewProviderSubscription(input: {
     providerSubscriptionId: input.providerSubscriptionId,
   });
   if (!subscription) return null;
+  if (
+    subscription.status === "CANCELLED" ||
+    (input.providerEvent &&
+      subscription.providerLifecycleEventAt &&
+      new Date(subscription.providerLifecycleEventAt).getTime() >
+        input.providerEvent.occurredAt.getTime())
+  ) {
+    return null;
+  }
 
   const now = new Date();
   if (
@@ -1674,6 +2048,15 @@ export async function renewProviderSubscription(input: {
   subscription.status = "ACTIVE";
   subscription.paymentStatus = "PAID";
   subscription.gracePeriodEnd = undefined;
+  if (input.providerEvent) {
+    subscription.providerLifecycleEventId = input.providerEvent.eventId;
+    subscription.providerLifecycleEventType = input.providerEvent.eventType;
+    subscription.providerLifecycleEventAt = input.providerEvent.occurredAt;
+    subscription.providerLifecycleVersion =
+      Number(subscription.providerLifecycleVersion ?? 0) + 1;
+    subscription.providerPeriodStart = input.providerEvent.periodStart;
+    subscription.providerPeriodEnd = input.providerEvent.periodEnd;
+  }
   await subscription.save();
 
   const amount = input.amount ?? subscription.finalPayableAmount;
@@ -1695,6 +2078,13 @@ export async function renewProviderSubscription(input: {
       input.currency?.toUpperCase() ?? subscription.currency,
     isTest: input.providerPaymentId.toLowerCase().includes("test"),
     status: "COMPLETED",
+    completedAt: input.providerEvent?.occurredAt ?? now,
+    providerEventId: input.providerEvent?.eventId,
+    providerEventType: input.providerEvent?.eventType,
+    providerEventOccurredAt: input.providerEvent?.occurredAt,
+    providerEventVersion: input.providerEvent ? 1 : 0,
+    providerPeriodStart: input.providerEvent?.periodStart,
+    providerPeriodEnd: input.providerEvent?.periodEnd,
     metadata: { fullPrice: amount, subtotal: amount, renewal: true },
   });
   const invoice = await createInvoiceForPayment(
@@ -1731,81 +2121,167 @@ export async function renewProviderSubscription(input: {
 export async function markPaymentFailed(
   provider: "STRIPE" | "RAZORPAY",
   reference: string,
+  providerEvent?: ProviderBillingEventContext,
 ) {
-  await dbConnect();
-  const payment = await Payment.findOneAndUpdate(
-    {
-      provider,
-      $or: [
-        { providerCheckoutId: reference },
-        { providerSubscriptionId: reference },
-      ],
-    },
-    { $set: { status: "FAILED" } },
-    { new: true, sort: { createdAt: -1 } },
-  );
-  const subscription = payment?.subscriptionId
-    ? await Subscription.findById(payment.subscriptionId)
-    : await Subscription.findOne({
-        provider,
-        providerSubscriptionId: reference,
-      });
-  if (!subscription) return null;
-
+  const database = await dbConnect();
+  const occurredAt = providerEvent?.occurredAt ?? new Date();
   const gracePeriodEnd = addDays(
-    new Date(),
+    occurredAt,
     positiveIntegerEnvironment("BILLING_GRACE_PERIOD_DAYS", 7),
   );
-  subscription.status = "PAYMENT_FAILED";
-  subscription.paymentStatus = "FAILED";
-  subscription.gracePeriodEnd = gracePeriodEnd;
-  await subscription.save();
-  await notifyCompany(
-    identifier(subscription.companyId),
-    "PAYMENT_FAILED",
-    "Subscription payment failed",
-    `Update your payment method before ${gracePeriodEnd.toLocaleDateString()} to avoid request restrictions.`,
-    identifier(subscription._id),
-  );
-  return { payment, subscription };
+  let result: AnyDocument | null = null;
+  const transaction = await database.startSession();
+  try {
+    await transaction.withTransaction(async () => {
+      const paymentQuery = Payment.findOne({
+        provider,
+        $or: [
+          { providerCheckoutId: reference },
+          { providerSubscriptionId: reference },
+        ],
+      }).sort({ createdAt: -1 });
+      paymentQuery.session(transaction);
+      const payment = await paymentQuery;
+      const subscription = payment?.subscriptionId
+        ? await Subscription.findById(payment.subscriptionId).session(
+            transaction,
+          )
+        : await Subscription.findOne({
+            provider,
+            providerSubscriptionId: reference,
+          }).session(transaction);
+      if (!subscription) return;
+
+      if (
+        subscription.status === "CANCELLED" ||
+        (subscription.providerLifecycleEventAt &&
+          new Date(subscription.providerLifecycleEventAt).getTime() >
+            occurredAt.getTime())
+      ) {
+        result = { payment, subscription, ignored: true };
+        return;
+      }
+
+      if (
+        payment &&
+        !["COMPLETED", "REFUNDED", "CANCELLED"].includes(payment.status) &&
+        (!payment.providerEventOccurredAt ||
+          new Date(payment.providerEventOccurredAt).getTime() <=
+            occurredAt.getTime())
+      ) {
+        payment.status = "FAILED";
+        payment.failedAt = occurredAt;
+        payment.processingStartedAt = undefined;
+        payment.processingLeaseId = undefined;
+        if (providerEvent) {
+          payment.providerEventId = providerEvent.eventId;
+          payment.providerEventType = providerEvent.eventType;
+          payment.providerEventOccurredAt = providerEvent.occurredAt;
+          payment.providerEventVersion =
+            Number(payment.providerEventVersion ?? 0) + 1;
+          payment.providerPeriodStart = providerEvent.periodStart;
+          payment.providerPeriodEnd = providerEvent.periodEnd;
+        }
+        await payment.save({ session: transaction });
+      }
+
+      subscription.status = "PAYMENT_FAILED";
+      subscription.paymentStatus = "FAILED";
+      subscription.gracePeriodEnd = gracePeriodEnd;
+      if (providerEvent) {
+        subscription.providerLifecycleEventId = providerEvent.eventId;
+        subscription.providerLifecycleEventType = providerEvent.eventType;
+        subscription.providerLifecycleEventAt = providerEvent.occurredAt;
+        subscription.providerLifecycleVersion =
+          Number(subscription.providerLifecycleVersion ?? 0) + 1;
+        subscription.providerPeriodStart = providerEvent.periodStart;
+        subscription.providerPeriodEnd = providerEvent.periodEnd;
+      }
+      await subscription.save({ session: transaction });
+      await notifyCompany(
+        identifier(subscription.companyId),
+        "PAYMENT_FAILED",
+        "Subscription payment failed",
+        `Update your payment method before ${gracePeriodEnd.toLocaleDateString()} to avoid request restrictions.`,
+        identifier(subscription._id),
+        {},
+        transaction,
+      );
+      result = { payment, subscription, ignored: false };
+    });
+  } finally {
+    await transaction.endSession();
+  }
+  return result;
 }
 
 export async function markProviderSubscriptionCancelled(
   provider: "STRIPE" | "RAZORPAY",
   providerSubscriptionId: string,
+  providerEvent?: ProviderBillingEventContext,
 ) {
-  await dbConnect();
-  const subscription = await Subscription.findOneAndUpdate(
-    { provider, providerSubscriptionId },
-    {
-      $set: {
-        status: "CANCELLED",
-        cancelAtPeriodEnd: false,
-        cancellationDate: new Date(),
-        renewalDate: null,
-      },
-    },
-    { new: true },
-  );
-  if (!subscription) return null;
-  await SubscriptionChange.create({
-    companyId: subscription.companyId,
-    subscriptionId: subscription._id,
-    fromPlanId: subscription.planId,
-    type: "CANCELLATION",
-    effectiveAt: new Date(),
-    status: "APPLIED",
-    reason: `${provider} subscription cancellation webhook`,
-  });
-  await notifyCompany(
-    identifier(subscription.companyId),
-    "SUBSCRIPTION_CANCELLED",
-    "Subscription cancelled",
-    "Automatic renewal was cancelled by the payment provider.",
-    identifier(subscription._id),
-    { provider },
-  );
-  return subscription;
+  const database = await dbConnect();
+  const occurredAt = providerEvent?.occurredAt ?? new Date();
+  let result: AnyDocument | null = null;
+  const transaction = await database.startSession();
+  try {
+    await transaction.withTransaction(async () => {
+      const subscription = await Subscription.findOne({
+        provider,
+        providerSubscriptionId,
+      }).session(transaction);
+      if (!subscription) return;
+      if (
+        subscription.providerLifecycleEventAt &&
+        new Date(subscription.providerLifecycleEventAt).getTime() >=
+          occurredAt.getTime()
+      ) {
+        result = subscription;
+        return;
+      }
+      subscription.status = "CANCELLED";
+      subscription.cancelAtPeriodEnd = false;
+      subscription.cancellationDate = occurredAt;
+      subscription.renewalDate = null;
+      if (providerEvent) {
+        subscription.providerLifecycleEventId = providerEvent.eventId;
+        subscription.providerLifecycleEventType = providerEvent.eventType;
+        subscription.providerLifecycleEventAt = providerEvent.occurredAt;
+        subscription.providerLifecycleVersion =
+          Number(subscription.providerLifecycleVersion ?? 0) + 1;
+        subscription.providerPeriodStart = providerEvent.periodStart;
+        subscription.providerPeriodEnd = providerEvent.periodEnd;
+      }
+      await subscription.save({ session: transaction });
+      await SubscriptionChange.create(
+        [
+          {
+            companyId: subscription.companyId,
+            subscriptionId: subscription._id,
+            fromPlanId: subscription.planId,
+            type: "CANCELLATION",
+            effectiveAt: occurredAt,
+            status: "APPLIED",
+            reason: `${provider} subscription cancellation webhook`,
+          },
+        ],
+        { session: transaction },
+      );
+      await notifyCompany(
+        identifier(subscription.companyId),
+        "SUBSCRIPTION_CANCELLED",
+        "Subscription cancelled",
+        "Automatic renewal was cancelled by the payment provider.",
+        identifier(subscription._id),
+        { provider },
+        transaction,
+      );
+      result = subscription;
+    });
+  } finally {
+    await transaction.endSession();
+  }
+  return result;
 }
 
 export async function recordProviderRefund(input: {
@@ -2519,6 +2995,43 @@ export async function assignCompanyBillingRegion(input: {
   return profile;
 }
 
+export async function getCompanyBillingCatalog(companyId: string) {
+  await ensureBillingCatalog();
+  const { company, profile } = await companyContext(companyId);
+  const launchMarket = getLaunchMarket(company.countryCode);
+  const [plans, prices] = await Promise.all([
+    Plan.find({ active: true }).sort({ sortOrder: 1 }).lean(),
+    PlanPrice.find({
+      region: profile.assignedRegion,
+      currency: profile.assignedCurrency,
+      active: true,
+    }).lean(),
+  ]);
+  const priceByPlan = new Map(
+    prices.map((price) => [identifier(price.planId), price]),
+  );
+  return {
+    company: {
+      id: identifier(company._id),
+      name: company.name,
+      country: company.countryCode,
+      countryName:
+        getCountryName(company.countryCode) ?? company.countryCode,
+      billingRegion: profile.assignedRegion,
+      billingCurrency: profile.assignedCurrency,
+      paidPlansAvailable: Boolean(launchMarket),
+      billingAddress: profile.billingAddress,
+    },
+    plans: (plans as unknown as AnyDocument[]).map((item) => ({
+      ...publicPlan(item),
+      price: priceByPlan.get(identifier(item._id)),
+    })),
+    testMode: process.env.BILLING_TEST_MODE !== "false",
+    taxNotice:
+      "Tax-ready records are provided, but tax compliance is not claimed until local configuration is reviewed.",
+  };
+}
+
 export async function getBillingSummary(companyId: string) {
   await ensureBillingCatalog();
   const { company, profile } = await companyContext(companyId);
@@ -2621,7 +3134,9 @@ export async function getBillingSummary(companyId: string) {
       billingCurrency: profile.assignedCurrency,
       paidPlansAvailable: Boolean(launchMarket),
       billingAddress: profile.billingAddress,
-      taxIdentificationNumber: profile.taxIdentificationNumber,
+      taxIdentificationNumber: maskedSensitiveIdentifier(
+        profile.taxIdentificationNumber,
+      ),
     },
     subscription: subscription.toObject(),
     plan: publicPlan(plan),
@@ -2638,6 +3153,9 @@ export async function getBillingSummary(companyId: string) {
     })),
     invoices: (invoices as unknown as AnyDocument[]).map((invoice) => ({
       ...invoice,
+      taxIdentificationNumber: maskedSensitiveIdentifier(
+        invoice.taxIdentificationNumber,
+      ),
       items: itemsByInvoice.get(identifier(invoice._id)) ?? [],
     })),
     payments,
@@ -2654,6 +3172,7 @@ export async function getBillingSummary(companyId: string) {
       }),
     ),
     changes,
+    subscriptionActivated: true,
     testMode: process.env.BILLING_TEST_MODE !== "false",
     taxNotice:
       "Tax-ready records are provided, but tax compliance is not claimed until local configuration is reviewed.",
@@ -2682,7 +3201,13 @@ export async function getInvoiceForCompany(
   })
     .sort({ createdAt: 1 })
     .lean();
-  return { ...invoice, items };
+  return {
+    ...invoice,
+    taxIdentificationNumber: maskedSensitiveIdentifier(
+      invoice.taxIdentificationNumber,
+    ),
+    items,
+  };
 }
 
 export async function getAdminBillingCatalog() {

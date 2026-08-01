@@ -34,6 +34,7 @@ export interface SessionUser {
   companyId?: string;
   fullName: string;
   email: string;
+  emailVerifiedAt?: string;
   role: UserRole;
   sessionVersion: number;
   authMethod: AuthMethod;
@@ -147,6 +148,7 @@ export function toSessionUser(
     companyId: user.companyId?.toString() || undefined,
     fullName: user.fullName,
     email: user.email,
+    emailVerifiedAt: user.emailVerifiedAt?.toISOString(),
     role: user.role,
     sessionVersion: user.sessionVersion,
     authMethod: authentication.method ?? "password",
@@ -163,6 +165,7 @@ export async function signSession(user: SessionUser): Promise<string> {
   return new SignJWT({
     companyId: user.companyId,
     email: user.email,
+    emailVerifiedAt: user.emailVerifiedAt,
     name: user.fullName,
     role: user.role,
     sessionVersion: user.sessionVersion,
@@ -229,6 +232,10 @@ export async function verifySessionToken(token: string): Promise<SessionUser> {
       typeof payload.companyId === "string" ? payload.companyId : undefined,
     fullName: payload.name,
     email: payload.email,
+    emailVerifiedAt:
+      typeof payload.emailVerifiedAt === "string"
+        ? payload.emailVerifiedAt
+        : undefined,
     role: payload.role,
     sessionVersion: payload.sessionVersion,
     authMethod,
@@ -349,6 +356,21 @@ export async function requireSession(
       "You do not have permission to perform this action.",
     );
   }
+  if (
+    user.role === "SUPER_ADMIN" &&
+    allowedRoles?.includes("SUPER_ADMIN") &&
+    !user.emailVerifiedAt
+  ) {
+    throw new HttpError(
+      403,
+      "EMAIL_VERIFICATION_REQUIRED",
+      "Verify your administrator email before using the control center.",
+      {
+        verificationUrl:
+          "/verify-email?next=%2Fadmin%2Fbilling",
+      },
+    );
+  }
 
   if (user.role !== "SUPER_ADMIN") {
     if (!user.companyId) {
@@ -408,6 +430,31 @@ export async function requireCompanySession(
   return { ...session, companyId: session.companyId };
 }
 
+export function assertVerifiedEmail(
+  session: SessionUser,
+): asserts session is SessionUser & { emailVerifiedAt: string } {
+  if (!session.emailVerifiedAt) {
+    throw new HttpError(
+      403,
+      "EMAIL_VERIFICATION_REQUIRED",
+      "Verify your work email before using this feature.",
+      {
+        verificationUrl:
+          "/verify-email?next=%2Fdashboard%2Fverification",
+      },
+    );
+  }
+}
+
+export async function requireVerifiedEmailSession(
+  request?: Request,
+  allowedRoles?: readonly UserRole[],
+): Promise<AuthContext & { emailVerifiedAt: string }> {
+  const session = await requireSession(request, allowedRoles);
+  assertVerifiedEmail(session);
+  return session;
+}
+
 export async function getCompanyVerificationStatus(
   companyId: string,
 ): Promise<BusinessVerificationStatus | null> {
@@ -421,8 +468,11 @@ export async function getCompanyVerificationStatus(
 export async function requireVerifiedCompanySession(
   request?: Request,
   allowedRoles: readonly UserRole[] = COMPANY_ROLES,
-): Promise<AuthContext & { companyId: string }> {
+): Promise<
+  AuthContext & { companyId: string; emailVerifiedAt: string }
+> {
   const session = await requireCompanySession(request, allowedRoles);
+  assertVerifiedEmail(session);
   const verificationStatus = await getCompanyVerificationStatus(
     session.companyId,
   );
@@ -506,6 +556,7 @@ async function bootstrapSuperAdmin(
       timeZone: "UTC",
       termsAcceptedAt: now,
       privacyAcceptedAt: now,
+      emailVerifiedAt: now,
       lastLoginAt: null,
     });
   } catch (error) {

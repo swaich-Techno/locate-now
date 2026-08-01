@@ -11,8 +11,10 @@ import {
   LoaderCircle,
   LocateFixed,
   LogOut,
+  MailCheck,
   Menu,
   Plus,
+  Scale,
   Settings,
   ShieldCheck,
   Users,
@@ -22,6 +24,7 @@ import type { BusinessVerificationStatus } from "@/models/business-verification"
 
 export type WorkspaceSection =
   | "verification"
+  | "trialReview"
   | "dashboard"
   | "team"
   | "branches"
@@ -41,6 +44,14 @@ const navigation: Array<{
     href: "/dashboard/verification",
     label: "Business verification",
     icon: BadgeCheck,
+  },
+  {
+    id: "trialReview",
+    href: "/dashboard/trial-review",
+    label: "Trial appeal",
+    icon: Scale,
+    verifiedOnly: true,
+    companyAdminOnly: true,
   },
   {
     id: "dashboard",
@@ -96,9 +107,11 @@ export function WorkspaceFrame({
     navigation.find((item) => item.id === active)?.label ?? "Workspace";
   const isVerified =
     verificationStatus === undefined || verificationStatus === "VERIFIED";
+  const isEmailVerified = Boolean(user.emailVerifiedAt);
+  const hasOperationalAccess = isVerified && isEmailVerified;
   const visibleNavigation = navigation.filter(
     (item) =>
-      (!item.verifiedOnly || isVerified) &&
+      (!item.verifiedOnly || hasOperationalAccess) &&
       (!item.companyAdminOnly || user.role === "COMPANY_ADMIN"),
   );
 
@@ -120,7 +133,11 @@ export function WorkspaceFrame({
       >
         <Link
           className="app-brand"
-          href={isVerified ? "/dashboard" : "/dashboard/verification"}
+          href={
+            hasOperationalAccess
+              ? "/dashboard"
+              : "/dashboard/verification"
+          }
         >
           <span className="app-brand-mark" aria-hidden="true">
             <LocateFixed size={22} />
@@ -149,22 +166,34 @@ export function WorkspaceFrame({
           <div>
             <ShieldCheck aria-hidden="true" size={18} />
             <span>
-              {isVerified ? "Verified workspace" : "Approval required"}
+              {!isEmailVerified
+                ? "Email confirmation required"
+                : isVerified
+                  ? "Verified workspace"
+                  : "Approval required"}
             </span>
           </div>
           <strong>
-            {isVerified
+            {!isEmailVerified
+              ? "Verify your work email before business review"
+              : isVerified
               ? "Consent-first location sharing"
               : "Operational tools unlock after business review"}
           </strong>
           <Link
             href={
-              isVerified
+              !isEmailVerified
+                ? "/verify-email?next=%2Fdashboard%2Fverification"
+                : isVerified
                 ? "/dashboard/billing"
                 : "/dashboard/verification"
             }
           >
-            {isVerified ? "View plan and usage" : "Review verification"}
+            {!isEmailVerified
+              ? "Verify work email"
+              : isVerified
+                ? "View plan and usage"
+                : "Review verification"}
             <ChevronRight aria-hidden="true" size={15} />
           </Link>
         </div>
@@ -225,20 +254,44 @@ export function WorkspaceFrame({
             <Link
               className="primary-action compact"
               href={
-                isVerified
+                !isEmailVerified
+                  ? "/verify-email?next=%2Fdashboard%2Fverification"
+                  : isVerified
                   ? "/dashboard"
                   : "/dashboard/verification"
               }
             >
-              {isVerified ? (
+              {hasOperationalAccess ? (
                 <Plus aria-hidden="true" size={17} />
+              ) : !isEmailVerified ? (
+                <MailCheck aria-hidden="true" size={17} />
               ) : (
                 <BadgeCheck aria-hidden="true" size={17} />
               )}
-              {isVerified ? "New tracking link" : "Complete verification"}
+              {hasOperationalAccess
+                ? "New tracking link"
+                : !isEmailVerified
+                  ? "Verify work email"
+                  : "Complete verification"}
             </Link>
           </div>
         </header>
+        {!isEmailVerified && (
+          <aside className="workspace-email-verification" role="status">
+            <MailCheck aria-hidden="true" size={19} />
+            <div>
+              <strong>Verify {user.email}</strong>
+              <span>
+                Business submission, trial activation, and live operations
+                stay locked until your work email is confirmed.
+              </span>
+            </div>
+            <Link href="/verify-email?next=%2Fdashboard%2Fverification">
+              Verify email
+              <ChevronRight aria-hidden="true" size={16} />
+            </Link>
+          </aside>
+        )}
         {children}
       </main>
     </div>

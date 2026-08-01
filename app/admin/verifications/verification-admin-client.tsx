@@ -366,6 +366,10 @@ export function AdminVerificationClient({
             <ClipboardCheck aria-hidden="true" size={18} />
             Business verification
           </a>
+          <a href="/admin/trial-reviews">
+            <ShieldAlert aria-hidden="true" size={18} />
+            Trial appeals
+          </a>
           <a href="/admin/billing">
             <CreditCard aria-hidden="true" size={18} />
             Billing control center

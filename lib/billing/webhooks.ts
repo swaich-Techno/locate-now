@@ -10,6 +10,7 @@ import {
   markProviderSubscriptionCancelled,
   recordProviderRefund,
   renewProviderSubscription,
+  type ProviderBillingEventContext,
 } from "./service";
 import {
   validateRazorpayWebhookSignature,
@@ -37,9 +38,56 @@ function stripePaymentIntentId(object: Record<string, any>): string {
     "";
 }
 
+function providerDate(value: unknown, fallback: Date): Date {
+  const seconds = Number(value);
+  if (!Number.isFinite(seconds) || seconds <= 0) return fallback;
+  const candidate = new Date(seconds * 1_000);
+  const earliest = Date.UTC(2000, 0, 1);
+  const latest = fallback.getTime() + 24 * 60 * 60 * 1_000;
+  return candidate.getTime() >= earliest && candidate.getTime() <= latest
+    ? candidate
+    : fallback;
+}
+
+function providerEventContext(input: {
+  provider: WebhookProvider;
+  eventId: string;
+  eventType: string;
+  payload: Record<string, any>;
+  receivedAt: Date;
+}): ProviderBillingEventContext {
+  const object = input.payload.data?.object ?? {};
+  const razorpayEntity =
+    input.payload.payload?.subscription?.entity ??
+    input.payload.payload?.payment?.entity ??
+    input.payload.payload?.payment_link?.entity ??
+    {};
+  const source = input.provider === "stripe" ? object : razorpayEntity;
+  const period = object.lines?.data?.[0]?.period ?? {};
+  const periodStart =
+    source.current_period_start ?? source.current_start ?? period.start;
+  const periodEnd =
+    source.current_period_end ?? source.current_end ?? period.end;
+  return {
+    eventId: input.eventId,
+    eventType: input.eventType,
+    occurredAt: providerDate(
+      input.payload.created ?? source.created_at,
+      input.receivedAt,
+    ),
+    ...(periodStart
+      ? { periodStart: providerDate(periodStart, input.receivedAt) }
+      : {}),
+    ...(periodEnd
+      ? { periodEnd: providerDate(periodEnd, input.receivedAt) }
+      : {}),
+  };
+}
+
 async function processStripeEvent(
   eventType: string,
   payload: Record<string, any>,
+  providerEvent: ProviderBillingEventContext,
 ): Promise<"PROCESSED" | "IGNORED"> {
   const object = payload.data?.object ?? {};
   if (eventType === "checkout.session.completed") {
@@ -51,6 +99,7 @@ async function processStripeEvent(
         providerSubscriptionId ||
         String(object.id),
       providerSubscriptionId || undefined,
+      providerEvent,
     );
     return "PROCESSED";
   }
@@ -64,6 +113,7 @@ async function processStripeEvent(
           providerSubscriptionId,
           providerPaymentId,
           providerSubscriptionId,
+          providerEvent,
         )
       : null;
     if (!completed && providerSubscriptionId) {
@@ -76,6 +126,7 @@ async function processStripeEvent(
             ? object.amount_paid / 100
             : undefined,
         currency: object.currency,
+        providerEvent,
       });
     }
     return "PROCESSED";
@@ -83,7 +134,11 @@ async function processStripeEvent(
   if (eventType === "invoice.payment_failed") {
     const providerSubscriptionId = stripeSubscriptionId(object);
     if (providerSubscriptionId) {
-      await markPaymentFailed("STRIPE", providerSubscriptionId);
+      await markPaymentFailed(
+        "STRIPE",
+        providerSubscriptionId,
+        providerEvent,
+      );
     }
     return "PROCESSED";
   }
@@ -121,7 +176,11 @@ async function processStripeEvent(
     return "PROCESSED";
   }
   if (eventType === "customer.subscription.deleted") {
-    await markProviderSubscriptionCancelled("STRIPE", String(object.id));
+    await markProviderSubscriptionCancelled(
+      "STRIPE",
+      String(object.id),
+      providerEvent,
+    );
     return "PROCESSED";
   }
   return "IGNORED";
@@ -130,6 +189,7 @@ async function processStripeEvent(
 async function processRazorpayEvent(
   eventType: string,
   payload: Record<string, any>,
+  providerEvent: ProviderBillingEventContext,
 ): Promise<"PROCESSED" | "IGNORED"> {
   const subscription = payload.payload?.subscription?.entity;
   const paymentLink = payload.payload?.payment_link?.entity;
@@ -158,6 +218,7 @@ async function processRazorpayEvent(
           reference,
           providerPaymentId,
           subscription?.id,
+          providerEvent,
         )
       : null;
     if (
@@ -174,6 +235,7 @@ async function processRazorpayEvent(
             ? payment.amount / 100
             : undefined,
         currency: payment?.currency,
+        providerEvent,
       });
     }
     return "PROCESSED";
@@ -183,7 +245,9 @@ async function processRazorpayEvent(
       eventType,
     )
   ) {
-    if (reference) await markPaymentFailed("RAZORPAY", reference);
+    if (reference) {
+      await markPaymentFailed("RAZORPAY", reference, providerEvent);
+    }
     return "PROCESSED";
   }
   if (["refund.created", "refund.processed"].includes(eventType)) {
@@ -207,7 +271,11 @@ async function processRazorpayEvent(
   }
   if (eventType === "subscription.cancelled") {
     if (reference) {
-      await markProviderSubscriptionCancelled("RAZORPAY", reference);
+      await markProviderSubscriptionCancelled(
+        "RAZORPAY",
+        reference,
+        providerEvent,
+      );
     }
     return "PROCESSED";
   }
@@ -275,6 +343,14 @@ export async function handlePaymentWebhook(
       payloadHash,
   );
   const eventType = String(payload.type ?? payload.event ?? "unknown");
+  const receivedAt = new Date();
+  const providerEvent = providerEventContext({
+    provider,
+    eventId: externalEventId,
+    eventType,
+    payload,
+    receivedAt,
+  });
   await dbConnect();
 
   let event = await PaymentWebhookEvent.findOneAndUpdate(
@@ -331,8 +407,8 @@ export async function handlePaymentWebhook(
   try {
     const status =
       provider === "stripe"
-        ? await processStripeEvent(eventType, payload)
-        : await processRazorpayEvent(eventType, payload);
+        ? await processStripeEvent(eventType, payload, providerEvent)
+        : await processRazorpayEvent(eventType, payload, providerEvent);
     event.status = status;
     event.processedAt = new Date();
     await event.save();

@@ -36,6 +36,7 @@ import {
   getAdminBillingCatalog,
   getAdminBillingMetrics,
   getBillingSummary,
+  getCompanyBillingCatalog,
   getInvoiceForCompany,
   manuallyActivateSubscription,
   reactivateSubscription,
@@ -346,6 +347,12 @@ export async function handleBillingGet(
       "COMPANY_ADMIN",
     ]);
     return jsonSuccess(await getBillingSummary(auth.companyId));
+  }
+  if (path === "catalog") {
+    const auth = await requireVerifiedCompanySession(request, [
+      "COMPANY_ADMIN",
+    ]);
+    return jsonSuccess(await getCompanyBillingCatalog(auth.companyId));
   }
   if (/^invoices\/[a-f\d]{24}$/i.test(path)) {
     const auth = await requireVerifiedCompanySession(request, [

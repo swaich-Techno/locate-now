@@ -238,7 +238,6 @@ export async function resolveOrCreateTrustedDevice(input: {
   device.deviceFingerprintHash = keyedTrialHash(
     "limited-device-fingerprint",
     [
-      device._id.toString(),
       profile.browser,
       profile.operatingSystem,
       profile.deviceType,

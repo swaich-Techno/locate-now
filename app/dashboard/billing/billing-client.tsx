@@ -165,9 +165,78 @@ type Summary = {
     code?: string;
     message: string;
   };
+  subscriptionActivated: boolean;
   testMode: boolean;
   taxNotice: string;
 };
+
+type PreSubscriptionCatalog = Pick<
+  Summary,
+  "company" | "plans" | "testMode" | "taxNotice"
+>;
+
+function catalogSummary(catalog: PreSubscriptionCatalog): Summary {
+  const holdingPlan =
+    catalog.plans.find((plan) => plan.code === "FREE_TRIAL") ??
+    catalog.plans[0];
+  if (!holdingPlan) {
+    throw new Error("No active subscription plans are configured.");
+  }
+  const now = new Date().toISOString();
+  const currency = catalog.company.billingCurrency ?? "USD";
+  return {
+    ...catalog,
+    subscriptionActivated: false,
+    subscription: {
+      _id: "",
+      planId: holdingPlan._id,
+      status: "PENDING_PAYMENT",
+      billingPeriod: "TRIAL",
+      currency,
+      basePrice: 0,
+      discount: 0,
+      tax: 0,
+      finalPayableAmount: 0,
+      currentPeriodStart: now,
+      currentPeriodEnd: now,
+      cancelAtPeriodEnd: false,
+      overageApproved: false,
+      provider: "NOT_ACTIVATED",
+    },
+    plan: holdingPlan,
+    limits: {
+      monthlyRequests: 0,
+      companyAdmins: 0,
+      dispatchUsers: 0,
+      branches: 0,
+      retentionDays: 0,
+    },
+    usage: {
+      includedRequests: 0,
+      requestsUsed: 0,
+      remaining: 0,
+      overageRequests: 0,
+      addOnRequests: 0,
+      addOnRequestsUsed: 0,
+      billingCycleStart: now,
+      billingCycleEnd: now,
+      percentage: 0,
+      warningThreshold: 0,
+    },
+    invoices: [],
+    payments: [],
+    addOnPacks: [],
+    purchasedAddOns: [],
+    changes: [],
+    addOnPurchasesAvailable: false,
+    addOnEntitlement: {
+      allowed: false,
+      code: "SUBSCRIPTION_NOT_ACTIVATED",
+      message:
+        "Activate an eligible paid base plan before purchasing add-ons.",
+    },
+  };
+}
 
 type PendingTest = {
   checkoutId: string;
@@ -254,8 +323,22 @@ export function BillingClient() {
     try {
       const response = await fetch("/api/billing/summary", { cache: "no-store" });
       const payload = (await response.json()) as ApiEnvelope<Summary>;
-      if (!payload.ok) throw new Error(payload.error.message);
-      setSummary(payload.data);
+      if (!payload.ok) {
+        if (payload.error.code !== "SUBSCRIPTION_NOT_ACTIVATED") {
+          throw new Error(payload.error.message);
+        }
+        const catalogResponse = await fetch("/api/billing/catalog", {
+          cache: "no-store",
+        });
+        const catalogPayload =
+          (await catalogResponse.json()) as ApiEnvelope<PreSubscriptionCatalog>;
+        if (!catalogPayload.ok) {
+          throw new Error(catalogPayload.error.message);
+        }
+        setSummary(catalogSummary(catalogPayload.data));
+      } else {
+        setSummary(payload.data);
+      }
       setError("");
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Billing data could not be loaded.");
@@ -269,7 +352,9 @@ export function BillingClient() {
     return () => window.clearTimeout(timer);
   }, [load]);
 
-  const currentSort = summary?.plan.sortOrder ?? 0;
+  const currentSort = summary?.subscriptionActivated
+    ? summary.plan.sortOrder
+    : -1;
   const paidPlans = useMemo(
     () => summary?.plans.filter((plan) => plan.code !== "FREE_TRIAL") ?? [],
     [summary],
@@ -354,7 +439,11 @@ export function BillingClient() {
     setBusy(`plan-${plan._id}`);
     setMessage("");
     try {
-      if (plan.sortOrder < currentSort && summary?.subscription.status !== "TRIALING") {
+      if (
+        summary?.subscriptionActivated &&
+        plan.sortOrder < currentSort &&
+        summary.subscription.status !== "TRIALING"
+      ) {
         await post("downgrade", { planId: plan._id });
         setMessage(`${plan.name} is scheduled for your next billing date.`);
         await load();
@@ -545,6 +634,22 @@ export function BillingClient() {
           <div><strong>Safe test mode is active</strong><p>Transactions are simulated and labeled as test data. No real charge will occur.</p></div>
         </div>
       )}
+      {!summary.subscriptionActivated && (
+        <div className="billing-notice market-notice" role="status">
+          <ShieldCheck size={19} />
+          <div>
+            <strong>Your verified business is ready to choose access</strong>
+            <p>
+              Start an eligible one-time free trial from Business verification,
+              or select a paid base plan below. No trial is activated merely by
+              viewing this page.
+            </p>
+          </div>
+          <Link className="billing-secondary" href="/dashboard/verification">
+            Review trial eligibility
+          </Link>
+        </div>
+      )}
       {statusRisk && (
         <div className="billing-notice risk-notice">
           <AlertCircle size={19} />
@@ -578,22 +683,42 @@ export function BillingClient() {
             <div className="current-plan-top">
               <div>
                 <span className="plan-symbol"><CreditCard size={22} /></span>
-                <div><small>CURRENT PLAN</small><h2>{summary.plan.name}</h2></div>
+                <div>
+                  <small>CURRENT PLAN</small>
+                  <h2>
+                    {summary.subscriptionActivated
+                      ? summary.plan.name
+                      : "No active plan"}
+                  </h2>
+                </div>
               </div>
               <span className={`subscription-status status-${summary.subscription.status.toLowerCase()}`}>
                 {human(summary.subscription.status)}
               </span>
             </div>
-            <p>{summary.plan.description}</p>
-            <div className="current-plan-facts">
+            <p>
+              {summary.subscriptionActivated
+                ? summary.plan.description
+                : "Choose a paid plan or activate an eligible free trial. Operational access stays locked until one is active."}
+            </p>
+            {summary.subscriptionActivated && (
+              <div className="current-plan-facts">
               <div><span>Billing</span><strong>{human(summary.subscription.billingPeriod)}</strong></div>
               <div><span>{summary.subscription.status === "TRIALING" ? "Trial ends" : "Renews"}</span><strong>{date(summary.subscription.trialEnd || summary.subscription.renewalDate)}</strong></div>
               <div><span>Current amount</span><strong>{money(summary.subscription.finalPayableAmount, summary.subscription.currency)}</strong></div>
               <div><span>Payment provider</span><strong>{human(summary.subscription.provider)}</strong></div>
-            </div>
+              </div>
+            )}
             <div className="current-plan-actions">
               <button className="billing-primary" onClick={() => setTab("plans")}><ArrowUpRight size={17} /> Compare plans</button>
-              {summary.subscription.cancelAtPeriodEnd ? (
+              {!summary.subscriptionActivated ? (
+                <Link
+                  className="billing-secondary"
+                  href="/dashboard/verification"
+                >
+                  Check trial eligibility
+                </Link>
+              ) : summary.subscription.cancelAtPeriodEnd ? (
                 <button className="billing-secondary" onClick={() => void reactivate()} disabled={busy === "reactivate"}>
                   {busy === "reactivate" ? <LoaderCircle size={17} className="is-spinning" /> : <RefreshCw size={17} />} Reactivate
                 </button>
@@ -664,7 +789,9 @@ export function BillingClient() {
 
           <div className="plan-grid">
             {paidPlans.map((plan) => {
-              const isCurrent = plan._id === summary.plan._id;
+              const isCurrent =
+                summary.subscriptionActivated &&
+                plan._id === summary.plan._id;
               const isDowngrade = plan.sortOrder < currentSort;
               const price = plan.price;
               const unavailable =
@@ -713,6 +840,7 @@ export function BillingClient() {
             })}
           </div>
 
+          {summary.subscriptionActivated && (
           <div className="coupon-card">
             <span><TicketPercent size={22} /></span>
             <div>
@@ -734,6 +862,7 @@ export function BillingClient() {
             </div>
             {couponMessage && <p className={validCoupon ? "coupon-success" : "coupon-error"}>{couponMessage}</p>}
           </div>
+          )}
         </section>
       )}
 

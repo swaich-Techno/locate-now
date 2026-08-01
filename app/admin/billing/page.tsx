@@ -14,8 +14,12 @@ export const metadata: Metadata = {
 };
 
 export default async function AdminBillingPage() {
-  const session = await getActiveSession(["SUPER_ADMIN"]);
+  const session = await getActiveSession();
   if (!session) redirect("/login?next=%2Fadmin%2Fbilling");
+  if (session.role !== "SUPER_ADMIN") redirect("/dashboard");
+  if (!session.emailVerifiedAt) {
+    redirect("/verify-email?next=%2Fadmin%2Fbilling");
+  }
 
   return (
     <AdminBillingClient
