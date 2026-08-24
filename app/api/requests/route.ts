@@ -15,6 +15,11 @@ import {
   readJson,
 } from "@/lib/http";
 import { createTrackingAccessToken } from "@/lib/tracking-lifecycle";
+import { trackingFreshnessThresholds } from "@/lib/tracking-freshness";
+import {
+  lastUpdatedSeconds,
+  trackingSessionState,
+} from "@/lib/tracking-session-state";
 import { assertDurableAuthRateLimit } from "@/lib/two-factor";
 import {
   AuditLog,
@@ -158,39 +163,58 @@ export async function GET(request: Request) {
     const hasMore = rows.length > input.limit;
     const requests = hasMore ? rows.slice(0, input.limit) : rows;
     const last = requests.at(-1);
+    const now = new Date();
+    const freshnessThresholds = trackingFreshnessThresholds();
 
     return jsonSuccess({
-      requests: requests.map((item) => ({
-        id: String(item._id),
-        publicId: item.publicId,
-        title: item.title,
-        driverName: item.driverName,
-        driverPhone: item.driverPhone ?? "",
-        vehicleLabel: item.vehicleLabel ?? "",
-        jobNumber: item.jobNumber ?? "",
-        reasonForLocation: item.reasonForLocation ?? item.title,
-        requesterName: item.requesterName ?? "",
-        requesterDepartment: item.requesterDepartment ?? "",
-        supportPhone: item.supportPhone ?? "",
-        canManage:
-          session.isCompanyAdmin ||
-          String(item.createdById) === session.id,
-        status: item.status,
-        startsAt: item.startsAt,
-        expiresAt: item.expiresAt,
-        consentedAt: item.consentedAt ?? null,
-        firstLocationAt: item.firstLocationAt ?? null,
-        lastLocationAt: item.lastLocationAt ?? null,
-        endedAt: item.endedAt ?? null,
-        pingCount: item.pingCount,
-        latestLocation: item.latestLocation
-          ? {
-              ...item.latestLocation,
-              queuedOffline: item.latestLocation.queuedOffline ?? false,
-            }
-          : null,
-        createdAt: item.createdAt,
-      })),
+      requests: requests.map((item) => {
+        const lastUpdate =
+          item.latestLocation?.receivedAt ?? item.lastLocationAt ?? null;
+        const sessionState = trackingSessionState({
+          status: item.status,
+          expiresAt: item.expiresAt,
+          consentedAt: item.consentedAt,
+          lastLocationAt: item.lastLocationAt,
+          latestReceivedAt: item.latestLocation?.receivedAt,
+          now,
+          thresholds: freshnessThresholds,
+        });
+        return {
+          id: String(item._id),
+          publicId: item.publicId,
+          title: item.title,
+          driverName: item.driverName,
+          driverPhone: item.driverPhone ?? "",
+          vehicleLabel: item.vehicleLabel ?? "",
+          jobNumber: item.jobNumber ?? "",
+          reasonForLocation: item.reasonForLocation ?? item.title,
+          requesterName: item.requesterName ?? "",
+          requesterDepartment: item.requesterDepartment ?? "",
+          supportPhone: item.supportPhone ?? "",
+          canManage:
+            session.isCompanyAdmin ||
+            String(item.createdById) === session.id,
+          status: item.status,
+          sessionState,
+          lastUpdatedSeconds: lastUpdatedSeconds(lastUpdate, now),
+          lastKnownLocation:
+            Boolean(item.latestLocation) && sessionState !== "LIVE",
+          startsAt: item.startsAt,
+          expiresAt: item.expiresAt,
+          consentedAt: item.consentedAt ?? null,
+          firstLocationAt: item.firstLocationAt ?? null,
+          lastLocationAt: item.lastLocationAt ?? null,
+          endedAt: item.endedAt ?? null,
+          pingCount: item.pingCount,
+          latestLocation: item.latestLocation
+            ? {
+                ...item.latestLocation,
+                queuedOffline: item.latestLocation.queuedOffline ?? false,
+              }
+            : null,
+          createdAt: item.createdAt,
+        };
+      }),
       page: {
         hasMore,
         nextCursor:

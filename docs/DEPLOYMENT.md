@@ -577,8 +577,8 @@ does not depend only on the daily backstop.
 Optional thresholds:
 
 ```dotenv
-TRACKING_STALE_AFTER_SECONDS=90
-TRACKING_OFFLINE_AFTER_SECONDS=300
+TRACKING_STALE_AFTER_SECONDS=30
+TRACKING_OFFLINE_AFTER_SECONDS=120
 ```
 
 Stale accepts 30–3,600 seconds. Offline accepts 60–86,400 seconds and is forced

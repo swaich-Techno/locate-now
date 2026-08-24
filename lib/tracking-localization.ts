@@ -149,7 +149,7 @@ export const trackingCopy = {
       "The browser permission prompt appears only after you press the button below.",
     locatingTitle: "Finding your precise position…",
     locatingBody: "This can take a few seconds, especially indoors.",
-    sharingTitle: "Live location is sharing.",
+    sharingTitle: "Location shared",
     sharingBody: "Consented updates are being delivered securely.",
     queuedTitle: "Updates are queued.",
     queuedBody:
@@ -174,7 +174,7 @@ export const trackingCopy = {
     closedBody: "No more location updates can be sent with this link.",
     errorTitle: "We could not continue.",
     errorBody: "Check your connection and try again.",
-    start: "Start live sharing",
+    start: "Share My Location",
     shareOnce: "Share current location once",
     shareOnceAgain: "Share current location again",
     allowContinuous: "Continue to browser permission",

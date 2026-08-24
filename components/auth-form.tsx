@@ -144,6 +144,11 @@ export function AuthForm({
   socialProviders,
 }: AuthFormProps) {
   const isSignup = mode === "signup";
+  const availableSocialProviders = socialProviders
+    ? (["google", "linkedin"] as const).filter(
+        (provider) => socialProviders[provider],
+      )
+    : [];
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState(initialError);
@@ -422,22 +427,13 @@ export function AuthForm({
 
   return (
     <form className="auth-form" onSubmit={handleSubmit}>
-      {!isSignup && socialProviders && (
+      {!isSignup && availableSocialProviders.length > 0 && (
         <div className="auth-social">
           <div className="auth-social-grid">
-            {(["google", "linkedin"] as const).map((provider) => {
+            {availableSocialProviders.map((provider) => {
               const label =
                 provider === "google" ? "Google" : "LinkedIn";
-              const content = (
-                <>
-                  <ProviderMark provider={provider} />
-                  <span>Continue with {label}</span>
-                  {!socialProviders[provider] && (
-                    <small>Needs setup</small>
-                  )}
-                </>
-              );
-              return socialProviders[provider] ? (
+              return (
                 <a
                   className="auth-provider-button"
                   href={`/api/auth/oauth/${provider}/start?next=${encodeURIComponent(
@@ -445,27 +441,12 @@ export function AuthForm({
                   )}`}
                   key={provider}
                 >
-                  {content}
+                  <ProviderMark provider={provider} />
+                  <span>Continue with {label}</span>
                 </a>
-              ) : (
-                <span
-                  aria-disabled="true"
-                  className="auth-provider-button is-disabled"
-                  key={provider}
-                  title={`${label} OAuth credentials are not configured yet.`}
-                >
-                  {content}
-                </span>
               );
             })}
           </div>
-          {!socialProviders.google &&
-            !socialProviders.linkedin && (
-              <p className="auth-social-setup">
-                Social sign-in is ready and activates when provider
-                credentials are added.
-              </p>
-            )}
           <div className="auth-divider">
             <span>or use your password</span>
           </div>

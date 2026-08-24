@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { type ZodType, ZodError } from "zod";
+import { logStructuredEvent } from "./observability";
 
 export class HttpError extends Error {
   constructor(
@@ -207,6 +208,26 @@ export function jsonSuccess<T>(data: T, status = 200): NextResponse {
 
 export function handleRouteError(error: unknown): NextResponse {
   if (error instanceof HttpError) {
+    if (
+      error.status >= 500 ||
+      [
+        "INVALID_CREDENTIALS",
+        "SESSION_EXPIRED",
+        "LINK_NOT_FOUND",
+        "LINK_EXPIRED",
+        "LINK_REPLACED",
+        "LINK_CLOSED",
+        "LOCATION_UPDATE_FAILED",
+      ].includes(error.code)
+    ) {
+      logStructuredEvent({
+        level: error.status >= 500 ? "error" : "warn",
+        event: "api_request_rejected",
+        code: error.code,
+        status: error.status,
+        errorName: error.name,
+      });
+    }
     const response = NextResponse.json(
       {
         ok: false,
@@ -261,7 +282,13 @@ export function handleRouteError(error: unknown): NextResponse {
     );
   }
 
-  console.error("Unhandled API error", error);
+  logStructuredEvent({
+    level: "error",
+    event: "database_or_internal_failure",
+    code: "INTERNAL_ERROR",
+    status: 500,
+    errorName: error instanceof Error ? error.name : "UnknownError",
+  });
   return NextResponse.json(
     {
       ok: false,

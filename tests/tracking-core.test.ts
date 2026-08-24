@@ -32,6 +32,8 @@ describe("consent-safe tracking lifecycle", () => {
   it("does not expose a recipient action that completes the sender request", () => {
     expect(TRACKING_RECIPIENT_ACTIONS).toEqual([
       "START_SHARING",
+      "GRANT_PERMISSION",
+      "DENY_PERMISSION",
       "STOP_SHARING",
     ]);
     expect(TRACKING_RECIPIENT_ACTIONS).not.toContain("COMPLETE");
@@ -50,6 +52,31 @@ describe("consent-safe tracking lifecycle", () => {
     });
     expect(mutation.update.$set).not.toHaveProperty("endedAt");
     expect(mutation.update.$set).not.toHaveProperty("cancelledById");
+  });
+
+  it("persists consent and permission denial without closing the request", () => {
+    const occurredAt = new Date("2026-08-24T12:00:00.000Z");
+    const consented = recipientTrackingActionMutation(
+      { _id: "request-id", status: "WAITING_FOR_PERMISSION" },
+      "GRANT_PERMISSION",
+      occurredAt,
+    );
+    expect(consented.update.$set).toMatchObject({
+      status: "CONSENTED",
+      consentedAt: occurredAt,
+      lastRecipientEvent: "PERMISSION_GRANTED",
+    });
+
+    const denied = recipientTrackingActionMutation(
+      { _id: "request-id", status: "WAITING_FOR_PERMISSION" },
+      "DENY_PERMISSION",
+      occurredAt,
+    );
+    expect(denied.update.$set).toMatchObject({
+      status: "PERMISSION_DENIED",
+      lastRecipientEvent: "PERMISSION_DENIED",
+    });
+    expect(denied.update.$set).not.toHaveProperty("endedAt");
   });
 
   it("allows a stopped recipient to restart without replacing the request", () => {
@@ -122,6 +149,8 @@ describe("consent-safe tracking lifecycle", () => {
     expect(TRACKING_REQUEST_STATUSES).toEqual(
       expect.arrayContaining([
         "WAITING_FOR_PERMISSION",
+        "CONSENTED",
+        "PERMISSION_DENIED",
         "RECIPIENT_STOPPED",
         "ENDED_BY_SENDER",
         "LINK_REPLACED",

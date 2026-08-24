@@ -12,8 +12,8 @@ import {
   EXPIRING_SOON_WINDOW_MS,
 } from "./tracking-notifications";
 
-export const DEFAULT_TRACKING_STALE_AFTER_SECONDS = 90;
-export const DEFAULT_TRACKING_OFFLINE_AFTER_SECONDS = 300;
+export const DEFAULT_TRACKING_STALE_AFTER_SECONDS = 30;
+export const DEFAULT_TRACKING_OFFLINE_AFTER_SECONDS = 120;
 
 const DEFAULT_MAINTENANCE_BATCH_SIZE = 40;
 const MAX_MAINTENANCE_BATCH_SIZE = 200;
@@ -95,10 +95,10 @@ export function trackingFreshnessStatus(input: {
     0,
     (input.now.getTime() - input.lastLocationAt.getTime()) / 1_000,
   );
-  if (ageSeconds >= thresholds.offlineAfterSeconds) {
+  if (ageSeconds > thresholds.offlineAfterSeconds) {
     return "RECIPIENT_OFFLINE";
   }
-  if (ageSeconds >= thresholds.staleAfterSeconds) {
+  if (ageSeconds > thresholds.staleAfterSeconds) {
     return "LOCATION_STALE";
   }
   return "ACTIVE";
@@ -297,7 +297,7 @@ export async function refreshTrackingFreshness(input: {
     {
       status: { $in: ["ACTIVE", "LOCATION_STALE"] },
       expiresAt: { $gt: now },
-      lastLocationAt: { $ne: null, $lte: offlineAt },
+      lastLocationAt: { $ne: null, $lt: offlineAt },
     },
     { lastLocationAt: 1, _id: 1 },
   );
@@ -306,7 +306,7 @@ export async function refreshTrackingFreshness(input: {
     {
       status: "ACTIVE",
       expiresAt: { $gt: now },
-      lastLocationAt: { $ne: null, $lte: staleAt, $gt: offlineAt },
+      lastLocationAt: { $ne: null, $lt: staleAt, $gte: offlineAt },
     },
     { lastLocationAt: 1, _id: 1 },
   );

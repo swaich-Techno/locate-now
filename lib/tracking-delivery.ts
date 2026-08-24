@@ -11,6 +11,7 @@ export const TRACKING_DELIVERY_STATUSES = [
   "LINK_REPLACED",
   "LINK_OPENED",
   "WAITING_FOR_PERMISSION",
+  "CONSENTED",
   "ACTIVE",
   "LOCATION_STALE",
   "RECIPIENT_OFFLINE",
@@ -18,11 +19,14 @@ export const TRACKING_DELIVERY_STATUSES = [
 
 export const TRACKING_OPEN_STATUSES = [
   ...TRACKING_DELIVERY_STATUSES,
+  "PERMISSION_DENIED",
   "RECIPIENT_STOPPED",
 ] as const;
 
 export const TRACKING_RECIPIENT_ACTIONS = [
   "START_SHARING",
+  "GRANT_PERMISSION",
+  "DENY_PERMISSION",
   "STOP_SHARING",
 ] as const;
 export type TrackingRecipientAction =
@@ -117,32 +121,48 @@ export function recipientTrackingActionMutation(
   if (!Number.isFinite(occurredAt.getTime())) {
     throw new Error("A valid recipient event time is required.");
   }
-  const restarting = record.status === "RECIPIENT_STOPPED";
+  const restarting = ["RECIPIENT_STOPPED", "PERMISSION_DENIED"].includes(
+    record.status,
+  );
+  const stateByAction = {
+    STOP_SHARING: {
+      status: "RECIPIENT_STOPPED" as const,
+      recipientStoppedAt: occurredAt,
+      lastRecipientEvent: "RECIPIENT_STOPPED_SHARING" as const,
+      lastRecipientEventAt: occurredAt,
+    },
+    GRANT_PERMISSION: {
+      status: "CONSENTED" as const,
+      consentedAt: occurredAt,
+      lastRecipientEvent: "PERMISSION_GRANTED" as const,
+      lastRecipientEventAt: occurredAt,
+    },
+    DENY_PERMISSION: {
+      status: "PERMISSION_DENIED" as const,
+      lastRecipientEvent: "PERMISSION_DENIED" as const,
+      lastRecipientEventAt: occurredAt,
+    },
+    START_SHARING: {
+      status: "WAITING_FOR_PERMISSION" as const,
+      lastRecipientEvent: restarting
+        ? ("RECIPIENT_RESTARTED_SHARING" as const)
+        : ("WAITING_FOR_PERMISSION" as const),
+      lastRecipientEventAt: occurredAt,
+      ...(restarting ? { recipientSharingResumedAt: occurredAt } : {}),
+    },
+  };
+  const allowedStatuses =
+    action === "GRANT_PERMISSION" || action === "DENY_PERMISSION"
+      ? ["WAITING_FOR_PERMISSION"]
+      : [...TRACKING_OPEN_STATUSES];
   return {
     filter: {
       _id: record._id,
-      status: { $in: [...TRACKING_OPEN_STATUSES] },
+      status: { $in: allowedStatuses },
       expiresAt: { $gt: occurredAt },
     },
     update: {
-      $set:
-        action === "STOP_SHARING"
-          ? {
-              status: "RECIPIENT_STOPPED" as const,
-              recipientStoppedAt: occurredAt,
-              lastRecipientEvent: "RECIPIENT_STOPPED_SHARING" as const,
-              lastRecipientEventAt: occurredAt,
-            }
-          : {
-              status: "WAITING_FOR_PERMISSION" as const,
-              lastRecipientEvent: restarting
-                ? ("RECIPIENT_RESTARTED_SHARING" as const)
-                : ("WAITING_FOR_PERMISSION" as const),
-              lastRecipientEventAt: occurredAt,
-              ...(restarting
-                ? { recipientSharingResumedAt: occurredAt }
-                : {}),
-            },
+      $set: stateByAction[action],
     },
   };
 }

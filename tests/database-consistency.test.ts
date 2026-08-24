@@ -12,7 +12,7 @@ const trackingRoute = readFileSync(
 const billingService = readFileSync(
   new URL("../lib/billing/service.ts", import.meta.url),
   "utf8",
-);
+).replaceAll("\r\n", "\n");
 const recipientClient = readFileSync(
   new URL("../app/track/[token]/tracking-client.tsx", import.meta.url),
   "utf8",

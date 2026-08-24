@@ -78,6 +78,8 @@ type TrackingItem = {
     | "MESSAGE_SENT"
     | "LINK_OPENED"
     | "WAITING_FOR_PERMISSION"
+    | "CONSENTED"
+    | "PERMISSION_DENIED"
     | "ACTIVE"
     | "LOCATION_STALE"
     | "RECIPIENT_STOPPED"
@@ -88,6 +90,17 @@ type TrackingItem = {
     | "EXPIRED"
     | "LINK_REPLACED"
     | "ARCHIVED";
+  sessionState:
+    | "PENDING"
+    | "CONSENTED"
+    | "LIVE"
+    | "DELAYED"
+    | "OFFLINE"
+    | "ENDED"
+    | "EXPIRED"
+    | "DENIED";
+  lastUpdatedSeconds: number | null;
+  lastKnownLocation: boolean;
   startsAt: string;
   expiresAt: string;
   consentedAt: string | null;
@@ -142,6 +155,8 @@ const OPEN_REQUEST_STATUSES = new Set<TrackingItem["status"]>([
   "MESSAGE_SENT",
   "LINK_OPENED",
   "WAITING_FOR_PERMISSION",
+  "CONSENTED",
+  "PERMISSION_DENIED",
   "ACTIVE",
   "LOCATION_STALE",
   "RECIPIENT_STOPPED",
@@ -158,7 +173,7 @@ const ARCHIVABLE_REQUEST_STATUSES = new Set<TrackingItem["status"]>([
 function ago(value: string | null | undefined, now: number) {
   if (!value) return "Waiting";
   const delta = Math.max(0, now - new Date(value).getTime());
-  if (delta < 60_000) return "Just now";
+  if (delta < 60_000) return `${Math.floor(delta / 1_000)}s ago`;
   if (delta < 3_600_000) return `${Math.floor(delta / 60_000)}m ago`;
   if (delta < 86_400_000) return `${Math.floor(delta / 3_600_000)}h ago`;
   return `${Math.floor(delta / 86_400_000)}d ago`;
@@ -169,25 +184,8 @@ function accuracy(value?: number) {
   return value < 1000 ? `±${Math.round(value)} m` : `±${(value / 1000).toFixed(1)} km`;
 }
 
-function statusLabel(item: TrackingItem, now: number) {
-  if (item.status === "ACTIVE") {
-    if (!item.latestLocation) return "sharing active";
-    const age = now - new Date(item.latestLocation.capturedAt).getTime();
-    return age <= 45_000 ? "live now" : "last seen";
-  }
-  const labels: Partial<Record<TrackingItem["status"], string>> = {
-    DRAFT: "draft",
-    CREATED: "ready to send",
-    MESSAGE_SENT: "message sent",
-    LINK_OPENED: "link opened",
-    WAITING_FOR_PERMISSION: "permission pending",
-    LOCATION_STALE: "location stale",
-    RECIPIENT_STOPPED: "sharing stopped",
-    RECIPIENT_OFFLINE: "recipient offline",
-    ENDED_BY_SENDER: "ended by sender",
-    LINK_REPLACED: "link replaced",
-  };
-  return labels[item.status] ?? item.status.toLowerCase();
+function statusLabel(item: TrackingItem) {
+  return item.sessionState.toLowerCase();
 }
 
 export function DashboardClient({ user }: { user: SessionUser }) {
@@ -212,10 +210,11 @@ export function DashboardClient({ user }: { user: SessionUser }) {
   const [formError, setFormError] = useState("");
   const [createdLink, setCreatedLink] = useState("");
   const [createdRequestId, setCreatedRequestId] = useState("");
+  const [issuedLinks, setIssuedLinks] = useState<Record<string, string>>({});
   const [copied, setCopied] = useState(false);
   const [requestAction, setRequestAction] = useState("");
   const [locationAction, setLocationAction] = useState<
-    "copy" | "details" | "share" | ""
+    "copy" | "details" | "share" | "map" | "request-link" | ""
   >("");
   const [locationShareStatus, setLocationShareStatus] = useState({
     requestId: "",
@@ -315,18 +314,17 @@ export function DashboardClient({ user }: { user: SessionUser }) {
 
   useEffect(() => {
     if (paginationExpanded) return;
-    const timer = window.setInterval(() => void load(true), 5_000);
+    const timer = window.setInterval(() => void load(true), 15_000);
     return () => window.clearInterval(timer);
   }, [load, paginationExpanded]);
 
   const filtered = items;
   const selected = items.find((item) => item.id === selectedId) ?? filtered[0] ?? items[0];
   const liveCount = items.filter((item) => {
-    if (!item.latestLocation || item.status !== "ACTIVE") return false;
-    return now - new Date(item.latestLocation.capturedAt).getTime() <= 45_000;
+    return item.sessionState === "LIVE";
   }).length;
   const pendingCount = items.filter(
-    (item) => OPEN_REQUEST_STATUSES.has(item.status) && !item.latestLocation,
+    (item) => ["PENDING", "CONSENTED", "DENIED"].includes(item.sessionState),
   ).length;
 
   async function createRequest(event: React.FormEvent<HTMLFormElement>) {
@@ -356,6 +354,10 @@ export function DashboardClient({ user }: { user: SessionUser }) {
       if (!payload.ok) throw new Error(payload.error.message);
       setCreatedLink(payload.data.trackingUrl);
       setCreatedRequestId(payload.data.request.id);
+      setIssuedLinks((current) => ({
+        ...current,
+        [payload.data.request.id]: payload.data.trackingUrl,
+      }));
       setShowCreate(false);
       setForm(emptyForm);
       void load(true);
@@ -416,6 +418,53 @@ export function DashboardClient({ user }: { user: SessionUser }) {
         requestId: item.id,
         message:
           "Clipboard access is unavailable. The coordinates remain visible for manual copying.",
+      });
+    } finally {
+      setLocationAction("");
+    }
+  }
+
+  async function copyGoogleMapsUrl(item: TrackingItem) {
+    if (!item.latestLocation || locationAction) return;
+    setLocationAction("map");
+    setLocationShareStatus({ requestId: item.id, message: "" });
+    try {
+      await navigator.clipboard.writeText(
+        googleMapsPointUrl(
+          item.latestLocation.latitude,
+          item.latestLocation.longitude,
+        ),
+      );
+      setLocationShareStatus({
+        requestId: item.id,
+        message: "Google Maps URL copied.",
+      });
+    } catch {
+      setLocationShareStatus({
+        requestId: item.id,
+        message: "Clipboard access is unavailable on this device.",
+      });
+    } finally {
+      setLocationAction("");
+    }
+  }
+
+  async function copyIssuedRequestLink(item: TrackingItem) {
+    const link = issuedLinks[item.id];
+    if (!link || locationAction) return;
+    setLocationAction("request-link");
+    setLocationShareStatus({ requestId: item.id, message: "" });
+    try {
+      await navigator.clipboard.writeText(link);
+      setLocationShareStatus({
+        requestId: item.id,
+        message: "Request link copied.",
+      });
+      void markLinkSent(item.id);
+    } catch {
+      setLocationShareStatus({
+        requestId: item.id,
+        message: "Clipboard access is unavailable on this device.",
       });
     } finally {
       setLocationAction("");
@@ -621,6 +670,10 @@ export function DashboardClient({ user }: { user: SessionUser }) {
       if (!payload.ok) throw new Error(payload.error.message);
       setCreatedLink(payload.data.trackingUrl);
       setCreatedRequestId(payload.data.request.id);
+      setIssuedLinks((current) => ({
+        ...current,
+        [payload.data.request.id]: payload.data.trackingUrl,
+      }));
       setCopied(false);
       setError("");
       regenerationIdempotencyKeys.current.delete(item.id);
@@ -792,6 +845,8 @@ export function DashboardClient({ user }: { user: SessionUser }) {
                     <option value="LOCATION_STALE">Location stale</option>
                     <option value="RECIPIENT_OFFLINE">Recipient offline</option>
                     <option value="WAITING_FOR_PERMISSION">Permission pending</option>
+                    <option value="CONSENTED">Consented</option>
+                    <option value="PERMISSION_DENIED">Permission denied</option>
                     <option value="RECIPIENT_STOPPED">Sharing stopped</option>
                     <option value="CREATED">Ready to send</option>
                     <option value="MESSAGE_SENT">Message sent</option>
@@ -822,9 +877,9 @@ export function DashboardClient({ user }: { user: SessionUser }) {
                           {item.driverName.slice(0, 1).toUpperCase()}
                         </span>
                         <span className="request-copy">
-                          <span><strong>{item.driverName}</strong><i className={`status-dot ${statusLabel(item, now).replaceAll(" ", "-")}`} /></span>
+                          <span><strong>{item.driverName}</strong><i className={`status-dot ${statusLabel(item)}`} /></span>
                           <small>{item.vehicleLabel || item.title}</small>
-                          <em>{statusLabel(item, now)} · {ago(item.lastLocationAt || item.createdAt, now)}</em>
+                          <em>{statusLabel(item)} · {ago(item.latestLocation?.receivedAt || item.lastLocationAt || item.createdAt, now)}</em>
                         </span>
                         <ChevronRight size={17} />
                       </button>
@@ -864,8 +919,8 @@ export function DashboardClient({ user }: { user: SessionUser }) {
                 <>
                   <div className="map-toolbar">
                     <div>
-                      <span className={`request-state-pill status-${selected.status.toLowerCase()}`}>
-                        <i /> {statusLabel(selected, now)}
+                      <span className={`request-state-pill session-${selected.sessionState.toLowerCase()}`}>
+                        <i /> {statusLabel(selected)}
                       </span>
                       <h2>{selected.driverName}</h2>
                       <p>{selected.vehicleLabel || selected.title}</p>
@@ -892,6 +947,34 @@ export function DashboardClient({ user }: { user: SessionUser }) {
                           Open map <ExternalLink size={16} />
                         </a>
                       )}
+                      {selected.latestLocation && (
+                        <button
+                          className="secondary-action compact"
+                          disabled={Boolean(locationAction)}
+                          onClick={() => void copyGoogleMapsUrl(selected)}
+                          type="button"
+                        >
+                          <Copy size={15} /> Copy Maps URL
+                        </button>
+                      )}
+                      {selected.canManage &&
+                        OPEN_REQUEST_STATUSES.has(selected.status) && (
+                        <button
+                          className="secondary-action compact"
+                          disabled={
+                            !issuedLinks[selected.id] || Boolean(locationAction)
+                          }
+                          onClick={() => void copyIssuedRequestLink(selected)}
+                          title={
+                            issuedLinks[selected.id]
+                              ? "Copy the request link issued in this browser session"
+                              : "For security, the link is available only immediately after creation or replacement"
+                          }
+                          type="button"
+                        >
+                          <Link2 size={15} /> Copy request link
+                        </button>
+                        )}
                       {selected.canManage &&
                         OPEN_REQUEST_STATUSES.has(selected.status) && (
                         <>
@@ -957,7 +1040,7 @@ export function DashboardClient({ user }: { user: SessionUser }) {
                         </>
                       ) : (
                         <>
-                          <Activity size={15} /> {selected.pingCount} location
+                          <Activity size={15} /> {selected.sessionState} · {selected.pingCount} location
                           update{selected.pingCount === 1 ? "" : "s"}
                         </>
                       )}
@@ -1043,13 +1126,17 @@ export function DashboardClient({ user }: { user: SessionUser }) {
                     </span>
                   </div>
                   {selected.latestLocation && (
-                    <div className="coordinate-strip">
+                    <div className={`coordinate-strip${selected.lastKnownLocation ? " is-last-known" : ""}`}>
                       <div className="coordinate-summary">
                         <span className="coordinate-icon" aria-hidden="true">
                           <Crosshair size={19} />
                         </span>
                         <div className="coordinate-copy">
-                          <small>LATEST STATIC POINT</small>
+                          <small>
+                            {selected.lastKnownLocation
+                              ? "LAST KNOWN LOCATION"
+                              : "LIVE LOCATION"}
+                          </small>
                           <strong>
                             {formatCoordinatePair(
                               selected.latestLocation.latitude,
@@ -1063,7 +1150,10 @@ export function DashboardClient({ user }: { user: SessionUser }) {
                                 : undefined
                             }
                           >
-                            Recorded {ago(selected.latestLocation.capturedAt, now)}.
+                            Last updated {ago(selected.latestLocation.receivedAt, now)}.
+                            {selected.lastKnownLocation
+                              ? " This point is not live."
+                              : " This point is live within the configured freshness window."}
                             {selected.latestLocation.queuedOffline
                               ? " Captured offline and delivered after reconnecting."
                               : ""}{" "}
@@ -1176,7 +1266,7 @@ export function DashboardClient({ user }: { user: SessionUser }) {
                   <div className="location-detail">
                     <div>
                       <small>LAST UPDATE</small>
-                      <strong>{selected.latestLocation ? ago(selected.latestLocation.capturedAt, now) : "Waiting"}</strong>
+                      <strong>{selected.latestLocation ? ago(selected.latestLocation.receivedAt, now) : "Waiting"}</strong>
                     </div>
                     <div>
                       <small>ACCURACY</small>
@@ -1193,6 +1283,14 @@ export function DashboardClient({ user }: { user: SessionUser }) {
                     <div>
                       <small>EXPIRES</small>
                       <strong>{new Date(selected.expiresAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</strong>
+                    </div>
+                    <div>
+                      <small>CREATED</small>
+                      <strong>{new Date(selected.createdAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</strong>
+                    </div>
+                    <div>
+                      <small>REQUESTED BY</small>
+                      <strong>{selected.requesterName || "Workspace user"}</strong>
                     </div>
                   </div>
                 </>

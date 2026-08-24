@@ -721,7 +721,7 @@ export function oauthErrorMessage(code: string | undefined): string {
     case "provider_denied":
       return "Social sign-in was cancelled before access was granted.";
     case "provider_unavailable":
-      return "That social sign-in option still needs its provider credentials.";
+      return "That social sign-in option is currently unavailable.";
     case "reauth_required":
       return "Log in again before connecting a social account.";
     case "session_expired":

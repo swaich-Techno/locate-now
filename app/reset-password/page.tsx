@@ -5,7 +5,7 @@ import { PasswordResetConfirmForm } from "@/components/password-reset-forms";
 import styles from "@/components/password-reset.module.css";
 
 export const metadata: Metadata = {
-  title: "Choose a new password | Locate Now",
+  title: "Choose a new password",
   description: "Choose a new password for your Locate Now account.",
   robots: { index: false, follow: false },
   referrer: "no-referrer",

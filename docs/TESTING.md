@@ -397,7 +397,7 @@ Test:
 
 With controlled clocks:
 
-- defaults are Stale at 90 seconds and Offline at 300 seconds;
+- defaults are Delayed after 30 seconds and Offline after 120 seconds;
 - Stale accepts only 30–3,600 seconds and Offline only 60–86,400;
 - an Offline value earlier than Stale + 30 is raised to that minimum;
 - sender-list GET persists the current tenant's states and scheduled maintenance

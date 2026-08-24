@@ -5,27 +5,36 @@ import "./globals.css";
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000"),
   title: {
-    default: "Locate Now — Consent-based location for trucking operations",
+    default: "Locate Now — Exact driver location from one secure link",
     template: "%s | Locate Now",
   },
   description:
-    "Secure consent-based location requests for verified trucking, fleet repair, roadside, towing, and recovery operations.",
+    "Request a driver’s exact, permission-based location for roadside assistance, mobile truck repair, towing, and fleet dispatch—without a driver app.",
+  keywords: [
+    "driver location request",
+    "roadside assistance location sharing",
+    "truck breakdown location",
+    "fleet dispatch location",
+    "mobile truck repair location",
+    "no-app driver tracking",
+    "temporary live location",
+  ],
   applicationName: "Locate Now",
   manifest: "/manifest.webmanifest",
   icons: { icon: "/favicon.svg" },
   openGraph: {
-    title: "Locate Now — Consent-based trucking location requests",
+    title: "Exact driver location. One link.",
     description:
-      "Secure location requests for verified trucking, fleet repair, and roadside operations.",
+      "Send a secure, temporary location request. No driver app, account, or GPS hardware.",
     type: "website",
-    images: [{ url: "/og.png", width: 1536, height: 1024, alt: "Locate Now live dispatch workspace" }],
+    images: [{ url: "/og-b2b.png", width: 1536, height: 1024, alt: "Locate Now exact driver location request preview" }],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Locate Now — Consent-based trucking location requests",
+    title: "Exact driver location. One link.",
     description:
-      "Secure location requests for verified trucking, fleet repair, and roadside operations.",
-    images: ["/og.png"],
+      "Send a secure, temporary location request. No driver app, account, or GPS hardware.",
+    images: ["/og-b2b.png"],
   },
 };
 

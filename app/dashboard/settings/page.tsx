@@ -111,6 +111,10 @@ export default async function SettingsPage({
   } catch {
     // Settings still renders while the database is temporarily unavailable.
   }
+  const visibleOAuthProviders = (["google", "linkedin"] as const).filter(
+    (provider) =>
+      socialProviders[provider] || linkedProviders.has(provider),
+  );
 
   return (
     <WorkspaceFrame
@@ -270,69 +274,57 @@ export default async function SettingsPage({
 
           <NotificationPreferences />
 
-          <article className="wp-settings-card">
-            <div className="wp-settings-heading">
-              <span>
-                <KeyRound aria-hidden="true" size={20} />
-              </span>
-              <div>
-                <p className="eyebrow">SIGN-IN METHODS</p>
-                <h2>Social account connections</h2>
+          {visibleOAuthProviders.length > 0 ? (
+            <article className="wp-settings-card">
+              <div className="wp-settings-heading">
+                <span>
+                  <KeyRound aria-hidden="true" size={20} />
+                </span>
+                <div>
+                  <p className="eyebrow">SIGN-IN METHODS</p>
+                  <h2>Social account connections</h2>
+                </div>
               </div>
-            </div>
-            <div className="wp-oauth-connections">
-              {(["google", "linkedin"] as const).map((provider) => {
-                const label =
-                  provider === "google" ? "Google" : "LinkedIn";
-                const linked = linkedProviders.has(provider);
-                const available = socialProviders[provider];
-                return (
-                  <div className="wp-oauth-provider" key={provider}>
-                    <span
-                      aria-hidden="true"
-                      className={`auth-provider-mark is-${provider}`}
-                    >
-                      {provider === "google" ? "G" : "in"}
-                    </span>
-                    <span>
-                      <strong>{label}</strong>
-                      <small>
-                        {linked
-                          ? "Connected"
-                          : available
-                            ? "Ready to connect"
-                            : "Provider keys required"}
-                      </small>
-                    </span>
-                    {linked ? (
-                      <span className="wp-oauth-status">
-                        <i aria-hidden="true" />
-                        Active
-                      </span>
-                    ) : available ? (
-                      <a
-                        className="secondary-action compact"
-                        href={`/api/auth/oauth/${provider}/start?intent=link&next=%2Fdashboard%2Fsettings`}
-                      >
-                        Connect
-                      </a>
-                    ) : (
+              <div className="wp-oauth-connections">
+                {visibleOAuthProviders.map((provider) => {
+                  const label =
+                    provider === "google" ? "Google" : "LinkedIn";
+                  const linked = linkedProviders.has(provider);
+                  return (
+                    <div className="wp-oauth-provider" key={provider}>
                       <span
-                        aria-disabled="true"
-                        className="secondary-action compact is-disabled"
+                        aria-hidden="true"
+                        className={`auth-provider-mark is-${provider}`}
                       >
-                        Needs setup
+                        {provider === "google" ? "G" : "in"}
                       </span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-            <p className="wp-card-note">
-              For your protection, connect a provider with the same
-              verified email as this account. A recent login is required.
-            </p>
-          </article>
+                      <span>
+                        <strong>{label}</strong>
+                        <small>{linked ? "Connected" : "Ready to connect"}</small>
+                      </span>
+                      {linked ? (
+                        <span className="wp-oauth-status">
+                          <i aria-hidden="true" />
+                          Active
+                        </span>
+                      ) : (
+                        <a
+                          className="secondary-action compact"
+                          href={`/api/auth/oauth/${provider}/start?intent=link&next=%2Fdashboard%2Fsettings`}
+                        >
+                          Connect
+                        </a>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="wp-card-note">
+                For your protection, connect a provider with the same verified
+                email as this account. A recent login is required.
+              </p>
+            </article>
+          ) : null}
 
           <article className="wp-settings-card">
             <div className="wp-settings-heading">

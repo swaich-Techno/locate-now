@@ -34,10 +34,15 @@ covert location collection.
 - Currency and launch pricing for India (INR), Canada (CAD), and the United
   States (USD), while registration accepts the full ISO country list.
 - Password login, linked Google and LinkedIn sign-in, authenticator-app 2FA,
-  one-time recovery codes, and enumeration-safe password reset.
+  one-time recovery codes, and enumeration-safe password reset. OAuth actions
+  are hidden whenever the corresponding provider is not fully configured.
 - Opaque 256-bit tracking tokens stored only as SHA-256 hashes.
 - Sender-only end, complete, expire, cancel, archive, and link-regeneration
   transitions.
+- Explicit Pending, Consented, Live, Delayed, Offline, Ended, Expired, and
+  Denied presentation states. Live defaults to a server-received update no
+  older than 30 seconds; Offline begins after 120 seconds. Both thresholds are
+  configurable.
 - Persisted Location Stale/Recipient Offline states, denormalized latest
   coordinates, server-side request search/status filtering, and cursor loading.
 - Recipient-controlled **Stop sharing from this device**, which stops the
@@ -46,11 +51,18 @@ covert location collection.
 - One-time sharing and adaptive continuous sharing with an idempotent, bounded
   IndexedDB retry queue.
 - Recipient localization in English, Spanish, Hindi, Punjabi, and French.
+- A public `/demo` consent walkthrough that requests location only after an
+  explicit click and keeps the reading entirely on the visitor's device.
 - Latest-coordinate display, copying, safe Google Maps and satellite links,
   static-point sharing, a separate manual coordinate-search pin, and optional
   provider-backed approximate reverse geocoding with a TTL cache.
 - Stripe, Razorpay, and clearly marked test-payment gateways with signed,
   idempotent webhook handling.
+
+The homepage publishes informational MVP pricing for Trial, Solo, Dispatch,
+Operations, Pay As You Go, and Enterprise. The pre-existing regional billing
+catalog remains test-gated until those public packages are reconciled with live
+provider products; the marketing cards do not activate or charge a plan.
 
 ## Product and browser boundaries
 

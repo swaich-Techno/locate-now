@@ -17,7 +17,7 @@ import {
 } from "@/lib/oauth";
 
 export const metadata: Metadata = {
-  title: "Log in | Locate Now",
+  title: "Log in",
   description: "Log in to your Locate Now live location workspace.",
 };
 

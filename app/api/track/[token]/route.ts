@@ -747,10 +747,26 @@ export async function PATCH(
       });
     }
 
-    const restarting = record.status === "RECIPIENT_STOPPED";
-    if (record.status === "WAITING_FOR_PERMISSION") {
+    const restarting = ["RECIPIENT_STOPPED", "PERMISSION_DENIED"].includes(
+      record.status,
+    );
+    if (
+      record.status === "WAITING_FOR_PERMISSION" &&
+      input.action === "START_SHARING"
+    ) {
       return jsonSuccess({
         status: "WAITING_FOR_PERMISSION",
+        duplicate: true,
+        requestRemainsOpen: true,
+      });
+    }
+    if (
+      (input.action === "GRANT_PERMISSION" && record.status === "CONSENTED") ||
+      (input.action === "DENY_PERMISSION" &&
+        record.status === "PERMISSION_DENIED")
+    ) {
+      return jsonSuccess({
+        status: record.status,
         duplicate: true,
         requestRemainsOpen: true,
       });
@@ -779,6 +795,14 @@ export async function PATCH(
             "The request changed before location permission could be requested.",
           );
         }
+        const actionName = {
+          START_SHARING: restarting
+            ? "RECIPIENT_RESTARTED_SHARING"
+            : "RECIPIENT_WAITING_FOR_PERMISSION",
+          GRANT_PERMISSION: "RECIPIENT_GRANTED_PERMISSION",
+          DENY_PERMISSION: "RECIPIENT_DENIED_PERMISSION",
+          STOP_SHARING: "RECIPIENT_STOPPED_SHARING",
+        }[input.action];
         await AuditLog.create(
           [
             {
@@ -786,9 +810,7 @@ export async function PATCH(
               actorId: null,
               actorEmail: null,
               actorRole: null,
-              action: restarting
-                ? "RECIPIENT_RESTARTED_SHARING"
-                : "RECIPIENT_WAITING_FOR_PERMISSION",
+              action: actionName,
               entityType: "TrackingRequest",
               entityId: record._id.toString(),
               ipAddress,
@@ -805,8 +827,14 @@ export async function PATCH(
     } finally {
       await transaction.endSession();
     }
+    const nextStatus = {
+      START_SHARING: "WAITING_FOR_PERMISSION",
+      GRANT_PERMISSION: "CONSENTED",
+      DENY_PERMISSION: "PERMISSION_DENIED",
+      STOP_SHARING: "RECIPIENT_STOPPED",
+    }[input.action];
     return jsonSuccess({
-      status: "WAITING_FOR_PERMISSION",
+      status: nextStatus,
       duplicate: false,
       requestRemainsOpen: true,
     });

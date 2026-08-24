@@ -6,7 +6,7 @@ import styles from "@/components/password-reset.module.css";
 import { getActiveSession } from "@/lib/auth";
 
 export const metadata: Metadata = {
-  title: "Verify work email | Locate Now",
+  title: "Verify work email",
   description:
     "Verify your Locate Now work email with a secure, single-use link.",
   robots: { index: false, follow: false },

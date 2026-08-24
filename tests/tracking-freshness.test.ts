@@ -28,7 +28,7 @@ describe("tracking freshness policy", () => {
     expect(
       trackingFreshnessStatus({
         now,
-        lastLocationAt: new Date("2026-07-29T12:08:30.000Z"),
+        lastLocationAt: new Date("2026-07-29T12:08:29.999Z"),
         thresholds,
       }),
     ).toBe("LOCATION_STALE");
@@ -38,7 +38,7 @@ describe("tracking freshness policy", () => {
     expect(
       trackingFreshnessStatus({
         now,
-        lastLocationAt: new Date("2026-07-29T12:05:00.000Z"),
+        lastLocationAt: new Date("2026-07-29T12:04:59.999Z"),
         thresholds,
       }),
     ).toBe("RECIPIENT_OFFLINE");

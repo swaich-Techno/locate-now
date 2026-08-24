@@ -12,7 +12,7 @@ import { AuthForm } from "@/components/auth-form";
 import { Brand } from "@/components/brand";
 
 export const metadata: Metadata = {
-  title: "Business verification | Locate Now",
+  title: "Business verification",
   description:
     "Create a Locate Now workspace for a verified trucking, fleet, repair, roadside, or towing business.",
 };

@@ -273,8 +273,8 @@ small process-local limiter as an additional burst guard.
 
 ## Persisted freshness
 
-`TRACKING_STALE_AFTER_SECONDS` defaults to 90 and accepts 30–3,600.
-`TRACKING_OFFLINE_AFTER_SECONDS` defaults to 300 and accepts 60–86,400; the
+`TRACKING_STALE_AFTER_SECONDS` defaults to 30 and accepts 30–3,600.
+`TRACKING_OFFLINE_AFTER_SECONDS` defaults to 120 and accepts 60–86,400; the
 effective offline threshold is always at least 30 seconds after the stale
 threshold.
 `TRACKING_MAINTENANCE_BATCH_SIZE` defaults to 40 and bounds each scheduled run

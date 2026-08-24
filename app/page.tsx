@@ -26,30 +26,31 @@ import { Brand } from "@/components/brand";
 
 const operations = [
   {
-    name: "Unit 742",
-    detail: "Roadside repair · I-80",
-    status: "En route",
+    name: "Unit 184",
+    detail: "Breakdown · I-10 Exit 125",
+    status: "Live",
     time: "Now",
   },
   {
-    name: "Trailer 918",
-    detail: "Reefer service · Job 2048",
-    status: "On site",
-    time: "1m",
+    name: "Trailer 52",
+    detail: "Mobile repair · WO-24819",
+    status: "Delayed",
+    time: "48s",
   },
   {
     name: "Truck 318",
-    detail: "Recovery call · WO-771",
-    status: "Sharing",
-    time: "2m",
+    detail: "Heavy-duty tow · Job 771",
+    status: "Pending",
+    time: "3m",
   },
 ];
 
 const metrics = [
-  { value: "No app", label: "driver browser sharing", icon: Smartphone },
-  { value: "Consent", label: "required before GPS", icon: ShieldCheck },
-  { value: "10 links", label: "free-trial allowance", icon: Link2 },
-  { value: "5 languages", label: "recipient guidance", icon: Globe2 },
+  { value: "No driver app", label: "works in the browser", icon: Smartphone },
+  { value: "No driver account", label: "open the secure link", icon: Users },
+  { value: "No GPS hardware", label: "uses phone location", icon: RadioTower },
+  { value: "Permission based", label: "the driver chooses", icon: ShieldCheck },
+  { value: "Temporary sessions", label: "expiring and revocable", icon: Clock3 },
 ];
 
 const steps = [
@@ -79,18 +80,49 @@ const capabilities = [
   "The recipient can stop this device at any time without closing the service call",
 ];
 
-const truckingUseCases = [
-  "Motor-carrier arrival coordination",
-  "Private-fleet dispatch visibility",
-  "Truck, trailer, and unit recovery",
-  "Consent-based customer ETA confirmation",
+const businessUseCases = [
+  {
+    title: "Mobile Truck Repair",
+    body: "Pinpoint a disabled truck or trailer before the technician rolls.",
+    details: ["Unit and work-order context", "Copy-ready coordinates", "Freshness and accuracy"],
+    icon: Wrench,
+  },
+  {
+    title: "Roadside Assistance",
+    body: "Turn a vague exit or landmark into a consented GPS location.",
+    details: ["No driver installation", "One-time or live sharing", "Fast map handoff"],
+    icon: Headphones,
+  },
+  {
+    title: "Heavy-Duty Towing",
+    body: "Give recovery teams an exact last-known point with honest status.",
+    details: ["Large live indicators", "Accuracy shown in meters", "Expired links stop working"],
+    icon: Truck,
+  },
+  {
+    title: "Fleet Dispatch",
+    body: "Request temporary location from drivers and subcontractors on demand.",
+    details: ["Workspace-scoped requests", "Dispatcher attribution", "Short retained history"],
+    icon: Route,
+  },
 ];
 
-const repairUseCases = [
-  "Roadside and mobile truck repair",
-  "Reefer and trailer service calls",
-  "Towing and recovery dispatch",
-  "Fleet-maintenance field coordination",
+const roadsideWorkflow = [
+  { label: "Driver calls", detail: "“Truck broke down near I-10 Exit 125.”" },
+  { label: "Create", detail: "Dispatcher creates a Locate Now request." },
+  { label: "Send", detail: "Dispatcher shares the secure link." },
+  { label: "Consent", detail: "Driver taps “Share My Location.”" },
+  { label: "Locate", detail: "Dispatch sees the map, coordinates, accuracy, and freshness." },
+  { label: "Handoff", detail: "Dispatcher copies the location to the technician." },
+];
+
+const pricingPlans = [
+  { name: "Trial", price: "$0", detail: "20 requests · 14 days" },
+  { name: "Solo", price: "$9/month", detail: "100 requests" },
+  { name: "Dispatch", price: "$29/month", detail: "500 requests · 5 team members", featured: true },
+  { name: "Operations", price: "$59/month", detail: "2,000 requests · 15 team members" },
+  { name: "Pay As You Go", price: "$0.25/request", detail: "Use only what you need" },
+  { name: "Enterprise", price: "Contact us", detail: "Custom volume and support" },
 ];
 
 const faqs = [
@@ -139,8 +171,8 @@ export default function HomePage() {
             <Link className="ln-text-link" href="/login">
               Log in
             </Link>
-            <Link className="ln-button ln-button-primary ln-button-small" href="/signup">
-              Apply for access
+            <Link className="ln-button ln-button-primary ln-button-small" href="/demo">
+              Send a test link
               <ArrowRight aria-hidden="true" size={16} strokeWidth={2} />
             </Link>
           </div>
@@ -152,21 +184,21 @@ export default function HomePage() {
           <div className="ln-hero-copy">
             <div className="ln-kicker">
               <span className="ln-live-dot" aria-hidden="true" />
-              Built for verified trucking operations
+              On-demand location for commercial operations
             </div>
             <h1>
-              Secure location requests.
-              <span> Clearer roadside dispatch.</span>
+              Exact driver location.
+              <span> One link.</span>
             </h1>
             <p className="ln-hero-lede">
-              Consent-based live location for motor carriers, fleets, roadside
-              repair, towing, and commercial truck service—without asking the
-              driver to install another app.
+              Send a secure location request to any driver, customer, or
+              technician. They tap the link, approve location access, and
+              dispatch sees where they are—without installing an app.
             </p>
 
             <div className="ln-hero-actions">
-              <Link className="ln-button ln-button-primary" href="/signup">
-                Apply as a business
+              <Link className="ln-button ln-button-primary" href="/demo">
+                Send a test link
                 <ArrowRight aria-hidden="true" size={18} strokeWidth={2} />
               </Link>
               <a className="ln-button ln-button-secondary" href="#how-it-works">
@@ -177,15 +209,15 @@ export default function HomePage() {
             <ul className="ln-inline-trust" aria-label="Trial details">
               <li>
                 <BadgeCheck aria-hidden="true" size={16} />
-                Verified businesses only
+                No driver account
               </li>
               <li>
                 <CircleCheck aria-hidden="true" size={16} />
-                10 trial links
+                No GPS hardware
               </li>
               <li>
                 <ShieldCheck aria-hidden="true" size={16} />
-                Recipient consent required
+                Temporary secure sessions
               </li>
             </ul>
           </div>
@@ -210,7 +242,7 @@ export default function HomePage() {
               <div className="ln-preview-heading">
                 <div>
                   <p>Live operations</p>
-                  <h2>Roadside dispatch</h2>
+                  <h2>Driver location requests</h2>
                 </div>
                 <span className="ln-live-pill">
                   <span aria-hidden="true" />
@@ -259,8 +291,8 @@ export default function HomePage() {
                       U7
                     </span>
                     <span>
-                      <strong>Unit 742</strong>
-                      <small>Updated just now</small>
+                      <strong>Unit 184</strong>
+                      <small>Last updated 8 seconds ago</small>
                     </span>
                     <Navigation2 aria-hidden="true" size={16} />
                   </div>
@@ -287,6 +319,35 @@ export default function HomePage() {
               </div>
             ))}
           </div>
+        </div>
+      </section>
+
+      <section className="ln-section ln-roadside-section" aria-labelledby="roadside-title">
+        <div className="ln-container ln-roadside-grid">
+          <div>
+            <p className="ln-section-label">Roadside example</p>
+            <h2 id="roadside-title">From “near the exit” to an exact service point.</h2>
+            <p>
+              One short, permission-based workflow gives dispatch the details a
+              mobile technician or towing operator needs to find the right unit.
+            </p>
+          </div>
+          <ol className="ln-roadside-flow">
+            {roadsideWorkflow.map((item, index) => (
+              <li key={item.label}>
+                <span>{String(index + 1).padStart(2, "0")}</span>
+                <div>
+                  <strong>{item.label}</strong>
+                  <p>{item.detail}</p>
+                </div>
+                {index < roadsideWorkflow.length - 1 ? (
+                  <ArrowRight aria-hidden="true" size={18} />
+                ) : (
+                  <CircleCheck aria-hidden="true" size={18} />
+                )}
+              </li>
+            ))}
+          </ol>
         </div>
       </section>
 
@@ -334,37 +395,23 @@ export default function HomePage() {
           </div>
 
           <div className="ln-use-case-grid">
-            <article className="ln-use-case-card">
-              <span className="ln-icon-tile" aria-hidden="true">
-                <Truck size={22} strokeWidth={1.8} />
-              </span>
-              <p className="ln-section-label">Carriers and fleets</p>
-              <h3>Coordinate active trucks without another driver app.</h3>
-              <ul>
-                {truckingUseCases.map((item) => (
-                  <li key={item}>
-                    <Check aria-hidden="true" size={16} />
-                    {item}
-                  </li>
-                ))}
-              </ul>
-            </article>
-
-            <article className="ln-use-case-card">
-              <span className="ln-icon-tile" aria-hidden="true">
-                <Wrench size={22} strokeWidth={1.8} />
-              </span>
-              <p className="ln-section-label">Repair and recovery</p>
-              <h3>Get a technician to the right unit with less back-and-forth.</h3>
-              <ul>
-                {repairUseCases.map((item) => (
-                  <li key={item}>
-                    <Check aria-hidden="true" size={16} />
-                    {item}
-                  </li>
-                ))}
-              </ul>
-            </article>
+            {businessUseCases.map(({ title, body, details, icon: Icon }) => (
+              <article className="ln-use-case-card" key={title}>
+                <span className="ln-icon-tile" aria-hidden="true">
+                  <Icon size={22} strokeWidth={1.8} />
+                </span>
+                <p className="ln-section-label">{title}</p>
+                <h3>{body}</h3>
+                <ul>
+                  {details.map((item) => (
+                    <li key={item}>
+                      <Check aria-hidden="true" size={16} />
+                      {item}
+                    </li>
+                  ))}
+                </ul>
+              </article>
+            ))}
           </div>
         </div>
       </section>
@@ -414,14 +461,14 @@ export default function HomePage() {
               <span>Roadside repair · Job 2048</span>
               <h3>Share your location with dispatch?</h3>
               <p>
-                Your position helps the technician find Unit 742. Sharing ends
+                Your position helps the technician find Unit 184. Sharing ends
                 when you stop this device, the sender closes the request, or the
                 link expires.
               </p>
             </div>
             <button className="ln-button ln-button-primary" type="button">
               <MapPin aria-hidden="true" size={18} />
-              Share live location
+              Share My Location
             </button>
             <small className="ln-consent-note">
               GPS is not requested until this button is pressed.
@@ -504,58 +551,33 @@ export default function HomePage() {
         <div className="ln-container">
           <div className="ln-section-heading">
             <div>
-              <p className="ln-section-label">Country-aware plans</p>
-              <h2>Start with the dispatch essentials.</h2>
+              <p className="ln-section-label">Simple published pricing</p>
+              <h2>Start small. Pay only when the workflow proves itself.</h2>
             </div>
             <p>
-              Paid pricing is localized to the company’s selected country and
-              billing currency. Initial paid markets are India, Canada, and the
-              United States.
+              Pricing is informational during the MVP. No paid messaging,
+              mapping, AI, or driver application is required.
             </p>
           </div>
           <div className="ln-plan-grid">
-            <article>
-              <p className="ln-section-label">Free Trial</p>
-              <h3>Verify the workflow</h3>
-              <strong>10 request links</strong>
-              <ul>
-                <li><Check size={16} /> One verified company admin</li>
-                <li><Check size={16} /> Basic live and one-time requests</li>
-                <li><Check size={16} /> Current coordinates and Maps opening</li>
-              </ul>
-              <p className="ln-plan-lock">
-                <LockKeyhole size={15} />
-                One per verified business and trusted installation. No add-ons.
-              </p>
-            </article>
-            <article>
-              <p className="ln-section-label">Starter</p>
-              <h3>Core dispatch</h3>
-              <strong>Localized monthly pricing</strong>
-              <ul>
-                <li><Check size={16} /> Paid base subscription</li>
-                <li><Check size={16} /> Standard request allowance</li>
-                <li><Check size={16} /> Operational dashboard and history</li>
-              </ul>
-              <p className="ln-plan-lock">
-                <LockKeyhole size={15} />
-                Add-on packs begin on Business.
-              </p>
-            </article>
-            <article className="is-featured">
-              <p className="ln-section-label">Business</p>
-              <h3>Growing operations</h3>
-              <strong>Localized monthly pricing</strong>
-              <ul>
-                <li><Check size={16} /> Expanded teams and branches</li>
-                <li><Check size={16} /> Eligible add-on request packs</li>
-                <li><Check size={16} /> Advanced entitled workflows</li>
-              </ul>
-              <Link className="ln-button ln-button-primary" href="/signup">
-                Apply for access
-                <ArrowRight aria-hidden="true" size={18} />
-              </Link>
-            </article>
+            {pricingPlans.map((plan) => (
+              <article className={plan.featured ? "is-featured" : undefined} key={plan.name}>
+                <p className="ln-section-label">{plan.name}</p>
+                <strong>{plan.price}</strong>
+                <p className="ln-plan-detail">{plan.detail}</p>
+                <ul>
+                  <li><Check size={16} /> Secure request links</li>
+                  <li><Check size={16} /> Live freshness and accuracy</li>
+                  <li><Check size={16} /> Copy-ready map handoff</li>
+                </ul>
+                {plan.featured ? (
+                  <Link className="ln-button ln-button-primary" href="/signup">
+                    Start with Dispatch
+                    <ArrowRight aria-hidden="true" size={18} />
+                  </Link>
+                ) : null}
+              </article>
+            ))}
           </div>
         </div>
       </section>
@@ -626,10 +648,10 @@ export default function HomePage() {
         <div className="ln-container">
           <div>
             <p className="ln-section-label">Dispatch with consent</p>
-            <h2>Bring roadside location requests into one trusted workflow.</h2>
+            <h2>Need a driver’s exact location? Send one secure link.</h2>
           </div>
-          <Link className="ln-button ln-button-light" href="/signup">
-            Apply as a verified business
+          <Link className="ln-button ln-button-light" href="/demo">
+            Send a test link
             <ArrowRight aria-hidden="true" size={18} />
           </Link>
         </div>

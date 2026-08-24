@@ -114,6 +114,18 @@ type SharingMode = "continuous" | "once";
 const DEVICE_KEY = "locate-now-device-id";
 const subscribeToBrowserLanguage = () => () => undefined;
 
+function logTrackingClientEvent(event: string, code: string) {
+  console.warn(
+    JSON.stringify({
+      timestamp: new Date().toISOString(),
+      service: "locate-now-recipient",
+      level: "warn",
+      event,
+      code,
+    }),
+  );
+}
+
 function browserLanguageSnapshot(): TrackingLanguage {
   return detectTrackingLanguage(
     navigator.languages?.length ? navigator.languages : [navigator.language],
@@ -195,6 +207,7 @@ export function TrackingClient({ token }: { token: string }) {
   const queueScopeRef = useRef("");
   const queueEpochRef = useRef(0);
   const pendingQueueWritesRef = useRef<Set<Promise<void>>>(new Set());
+  const permissionSyncedRef = useRef(false);
   const c = trackingCopy[language];
   const error = errorKey ? c[errorKey] : "";
   const sequenceKey = `locate-now-sequence-${token.slice(0, 12)}`;
@@ -307,6 +320,10 @@ export function TrackingClient({ token }: { token: string }) {
           duplicate?: boolean;
         }>;
         if (!result.ok) {
+          logTrackingClientEvent(
+            "location_update_failure",
+            result.error.code ?? `HTTP_${response.status}`,
+          );
           const disposition = classifyTrackingDeliveryFailure(
             response.status,
             result.error.code,
@@ -339,6 +356,7 @@ export function TrackingClient({ token }: { token: string }) {
         }
         return "DELIVERED";
       } catch {
+        logTrackingClientEvent("location_update_failure", "NETWORK_ERROR");
         if (stopRef.current) return "DISCARD";
         if (!fromQueue && queueOnRetry) {
           await saveQueue(payload);
@@ -453,6 +471,10 @@ export function TrackingClient({ token }: { token: string }) {
           stopRef.current = true;
           await clearIndexedTrackingQueue(nextScope);
           changeState("paused");
+        } else if (nextAssignment.status === "PERMISSION_DENIED") {
+          stopRef.current = true;
+          await clearIndexedTrackingQueue(nextScope);
+          changeState("denied");
         } else {
           stopRef.current = false;
           changeState("ready");
@@ -501,7 +523,11 @@ export function TrackingClient({ token }: { token: string }) {
   ]);
 
   async function sendRecipientAction(
-    action: "START_SHARING" | "STOP_SHARING",
+    action:
+      | "START_SHARING"
+      | "GRANT_PERMISSION"
+      | "DENY_PERMISSION"
+      | "STOP_SHARING",
     completionMode?: "ONE_TIME",
   ) {
     try {
@@ -587,10 +613,18 @@ export function TrackingClient({ token }: { token: string }) {
   }
 
   async function handleGeolocationError(geoError: GeolocationPositionError) {
+    logTrackingClientEvent(
+      geoError.code === geoError.PERMISSION_DENIED
+        ? "permission_denied"
+        : "gps_unavailable",
+      `GEOLOCATION_${geoError.code}`,
+    );
     stopRef.current = true;
     stopWatcher();
     if (geoError.code === geoError.PERMISSION_DENIED) {
       await invalidateAndClearQueue();
+      await sendRecipientAction("DENY_PERMISSION");
+      requestStatusRef.current = "PERMISSION_DENIED";
     }
     if (
       ["closed", "expired", "replaced"].includes(stateRef.current)
@@ -607,6 +641,8 @@ export function TrackingClient({ token }: { token: string }) {
 
   async function deliverOneTimePosition(position: GeolocationPosition) {
     if (stopRef.current) return;
+    permissionSyncedRef.current = true;
+    await sendRecipientAction("GRANT_PERMISSION");
     const payload = readingFromPosition(position);
     latestReadingRef.current = payload;
     setReading(payload);
@@ -653,6 +689,7 @@ export function TrackingClient({ token }: { token: string }) {
     }
     stopWatcher();
     stopRef.current = false;
+    permissionSyncedRef.current = false;
     lastScheduledReadingRef.current = null;
     changeState("locating");
     setErrorKey(null);
@@ -698,13 +735,18 @@ export function TrackingClient({ token }: { token: string }) {
           return;
         }
         lastScheduledReadingRef.current = adaptiveReading;
-        const payload = readingFromPosition(position);
-        latestReadingRef.current = payload;
-        setReading(payload);
-        if (connectionRef.current) void sendReading(payload);
-        else {
-          void saveQueue(payload);
-        }
+        const deliver = async () => {
+          if (!permissionSyncedRef.current) {
+            permissionSyncedRef.current = true;
+            await sendRecipientAction("GRANT_PERMISSION");
+          }
+          const payload = readingFromPosition(position);
+          latestReadingRef.current = payload;
+          setReading(payload);
+          if (connectionRef.current) await sendReading(payload);
+          else await saveQueue(payload);
+        };
+        void deliver();
       },
       (geoError) => {
         void handleGeolocationError(geoError);
