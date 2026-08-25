@@ -17,6 +17,7 @@ import {
   CouponRedemption,
   Invoice,
   InvoiceItem,
+  InvoiceSequence,
   ManualPayment,
   Payment,
   Plan,
@@ -32,13 +33,16 @@ import { BusinessVerification } from "@/models/business-verification";
 import {
   addDays,
   billingPeriodEnd,
+  calculateInvoiceTotals,
   calculateCouponDiscount,
+  canTransitionInvoiceStatus,
   canConsumeRequest,
   countryToBillingRegion,
   defaultCurrencyForRegion,
   downgradeCapacityBlockers,
   evaluateAddOnEligibility,
   featureEntitled,
+  formatInvoiceNumber,
   getOverageRequestsFromUsage,
   getRemainingRequestsFromUsage,
   lifecycleStatus,
@@ -48,6 +52,8 @@ import {
   usageWarningThreshold,
   usageWindow,
   type BillingPeriod,
+  type InvoiceLineItemInput,
+  type InvoiceStatus,
 } from "./domain";
 import { sendBillingEmail } from "./email";
 import { BillingError, isDuplicateKeyError } from "./errors";
@@ -59,6 +65,24 @@ import {
 import { seedBillingDefaults } from "./seed";
 
 type AnyDocument = Record<string, any>;
+
+export type InvoiceDraftInput = {
+  companyId: string;
+  currency: "USD" | "CAD" | "INR";
+  billingCompanyName: string;
+  billingEmail: string;
+  countryCode: string;
+  issueDate: Date;
+  dueDate: Date;
+  lineItems: InvoiceLineItemInput[];
+  taxAmount: number;
+  paymentMethod: "MANUAL" | "STRIPE" | "RAZORPAY" | "TEST";
+  paymentInstructions?: string;
+  paymentReference?: string;
+  notes?: string;
+};
+
+export type InvoiceDraftEditInput = Omit<InvoiceDraftInput, "companyId">;
 
 export type ProviderBillingEventContext = {
   eventId: string;
@@ -1307,9 +1331,30 @@ export async function createCheckout(input: {
   }
 }
 
-function invoiceNumber() {
-  const now = new Date();
-  return `LN-${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, "0")}-${randomBytes(5).toString("hex").toUpperCase()}`;
+export async function nextInvoiceNumber(
+  session?: ClientSession,
+  now = new Date(),
+) {
+  await InvoiceSequence.init();
+  const year = now.getUTCFullYear();
+  const sequence = await InvoiceSequence.findOneAndUpdate(
+    { year },
+    { $inc: { value: 1 } },
+    {
+      new: true,
+      upsert: true,
+      setDefaultsOnInsert: true,
+      ...(session ? { session } : {}),
+    },
+  );
+  if (!sequence) {
+    throw new BillingError(
+      500,
+      "INVOICE_NUMBER_UNAVAILABLE",
+      "An invoice number could not be reserved.",
+    );
+  }
+  return formatInvoiceNumber(year, Number(sequence.value));
 }
 
 async function createInvoiceForPayment(
@@ -1341,12 +1386,17 @@ async function createInvoiceForPayment(
       ? 0
       : Number(payment.metadata?.subtotal ?? payment.amount ?? 0);
   const discount = Number(payment.metadata?.discount ?? 0);
+  const createdAt = new Date();
+  const taxAmount = Number(payment.metadata?.tax ?? 0);
   const [invoice] = await Invoice.create([{
-    invoiceNumber: invoiceNumber(),
+    invoiceNumber: await nextInvoiceNumber(session),
     paymentId: payment._id,
     companyId: company._id,
     subscriptionId: subscription._id,
     companyName: company.name,
+    billingCompanyName: company.name,
+    billingEmail: company.billingEmail,
+    countryCode: company.countryCode,
     billingAddress: profile.billingAddress ?? "",
     taxIdentificationNumber: profile.taxIdentificationNumber,
     planName: plan.name,
@@ -1356,11 +1406,20 @@ async function createInvoiceForPayment(
     discount,
     overageCharges: isOverage ? payment.amount : 0,
     addOnCharges: isAddOn ? payment.amount : 0,
-    tax: Number(payment.metadata?.tax ?? 0),
+    tax: taxAmount,
     total: payment.amount,
     currency: payment.currency,
+    status: "PAID",
+    issueDate: createdAt,
+    dueDate: createdAt,
+    subtotal: Math.max(0, Number(payment.amount ?? 0) - taxAmount),
+    taxAmount,
+    paymentMethod: payment.provider,
+    issuedAt: createdAt,
+    paidAt: createdAt,
+    createdById: payment.customerId,
     paymentStatus: "PAID",
-    paymentDate: new Date(),
+    paymentDate: createdAt,
     paymentReference: payment.transactionReference,
     taxConfigurationReviewed: profile.taxConfigurationReviewed,
     isTest: payment.isTest,
@@ -1469,6 +1528,7 @@ export async function completePayment(
   await Promise.all([
     Payment.init(),
     Invoice.init(),
+    InvoiceSequence.init(),
     CouponRedemption.init(),
     PurchasedAddOn.init(),
     SubscriptionChange.init(),
@@ -3179,6 +3239,88 @@ export async function getBillingSummary(companyId: string) {
   };
 }
 
+function storedInvoiceStatus(invoice: AnyDocument): InvoiceStatus {
+  const value = String(invoice.status ?? invoice.paymentStatus ?? "DRAFT");
+  if (["DRAFT", "ISSUED", "PAID", "OVERDUE", "VOID"].includes(value)) {
+    return value as InvoiceStatus;
+  }
+  if (value === "OPEN") return "ISSUED";
+  if (value === "FAILED") return "OVERDUE";
+  if (value === "REFUNDED") return "VOID";
+  return "DRAFT";
+}
+
+function publicInvoiceRecord(
+  invoice: AnyDocument,
+  items: AnyDocument[] = [],
+): AnyDocument & { status: InvoiceStatus; items: AnyDocument[] } {
+  let status = storedInvoiceStatus(invoice);
+  if (
+    status === "ISSUED" &&
+    invoice.dueDate &&
+    new Date(invoice.dueDate).getTime() < Date.now()
+  ) {
+    status = "OVERDUE";
+  }
+  const taxAmount = Number(invoice.taxAmount ?? invoice.tax ?? 0);
+  const subtotal = Number(
+    invoice.subtotal ??
+      Number(invoice.baseAmount ?? 0) - Number(invoice.discount ?? 0) +
+        Number(invoice.overageCharges ?? 0) +
+        Number(invoice.addOnCharges ?? 0),
+  );
+  return {
+    ...invoice,
+    status,
+    billingCompanyName: invoice.billingCompanyName ?? invoice.companyName,
+    billingEmail: invoice.billingEmail ?? "",
+    countryCode: invoice.countryCode ?? "",
+    issueDate: invoice.issueDate ?? invoice.createdAt,
+    dueDate: invoice.dueDate ?? invoice.billingPeriodEnd,
+    subtotal,
+    taxAmount,
+    taxIdentificationNumber: maskedSensitiveIdentifier(
+      invoice.taxIdentificationNumber,
+    ),
+    items,
+  };
+}
+
+export async function listInvoicesForCompany(companyId: string) {
+  await dbConnect();
+  const invoices = await Invoice.find({ companyId })
+    .sort({ createdAt: -1 })
+    .limit(100)
+    .lean();
+  return (invoices as unknown as AnyDocument[]).map((invoice) =>
+    publicInvoiceRecord(invoice),
+  );
+}
+
+export async function listInvoicesForAdmin() {
+  await dbConnect();
+  const invoices = (await Invoice.find({})
+    .sort({ createdAt: -1 })
+    .limit(200)
+    .lean()) as unknown as AnyDocument[];
+  const items = (await InvoiceItem.find({
+    invoiceId: { $in: invoices.map((invoice) => invoice._id) },
+  })
+    .sort({ createdAt: 1 })
+    .lean()) as unknown as AnyDocument[];
+  const itemsByInvoice = new Map<string, AnyDocument[]>();
+  for (const item of items) {
+    const key = identifier(item.invoiceId);
+    itemsByInvoice.set(key, [...(itemsByInvoice.get(key) ?? []), item]);
+  }
+  return invoices.map((invoice) =>
+    publicInvoiceRecord(
+      invoice,
+      itemsByInvoice.get(identifier(invoice._id)) ?? [],
+    ),
+  );
+}
+
 export async function getInvoiceForCompany(
   invoiceId: string,
   companyId: string,
@@ -3189,25 +3331,212 @@ export async function getInvoiceForCompany(
     admin ? { _id: invoiceId } : { _id: invoiceId, companyId },
   ).lean()) as AnyDocument | null;
   if (!invoice) {
-    throw new BillingError(
-      404,
-      "INVOICE_NOT_FOUND",
-      "Invoice not found.",
-    );
+    throw new BillingError(404, "INVOICE_NOT_FOUND", "Invoice not found.");
   }
-  const items = await InvoiceItem.find({
+  const items = (await InvoiceItem.find({
     invoiceId: invoice._id,
     companyId: invoice.companyId,
   })
     .sort({ createdAt: 1 })
+    .lean()) as unknown as AnyDocument[];
+  return publicInvoiceRecord(invoice, items);
+}
+
+export async function createManualInvoice(
+  input: InvoiceDraftInput & { createdById: string },
+) {
+  const database = await dbConnect();
+  await Promise.all([Invoice.init(), InvoiceSequence.init()]);
+  const company = await Company.findById(input.companyId)
+    .select("name billingEmail countryCode")
     .lean();
-  return {
-    ...invoice,
-    taxIdentificationNumber: maskedSensitiveIdentifier(
-      invoice.taxIdentificationNumber,
-    ),
-    items,
-  };
+  if (!company) {
+    throw new BillingError(404, "COMPANY_NOT_FOUND", "Company not found.");
+  }
+  const totals = calculateInvoiceTotals(input.lineItems, input.taxAmount);
+  const transaction = await database.startSession();
+  let invoiceId = "";
+  try {
+    await transaction.withTransaction(async () => {
+      const [invoice] = await Invoice.create(
+        [
+          {
+            invoiceNumber: await nextInvoiceNumber(transaction),
+            companyId: company._id,
+            companyName: input.billingCompanyName,
+            billingCompanyName: input.billingCompanyName,
+            billingEmail: input.billingEmail,
+            countryCode: input.countryCode,
+            planName: "Manual invoice",
+            billingPeriodStart: input.issueDate,
+            billingPeriodEnd: input.dueDate,
+            issueDate: input.issueDate,
+            dueDate: input.dueDate,
+            baseAmount: totals.subtotal,
+            discount: 0,
+            overageCharges: 0,
+            addOnCharges: 0,
+            tax: totals.taxAmount,
+            subtotal: totals.subtotal,
+            taxAmount: totals.taxAmount,
+            total: totals.total,
+            currency: input.currency,
+            status: "DRAFT",
+            paymentStatus: "DRAFT",
+            paymentMethod: input.paymentMethod,
+            paymentInstructions: input.paymentInstructions,
+            paymentReference: input.paymentReference,
+            notes: input.notes,
+            createdById: input.createdById,
+            taxConfigurationReviewed: false,
+            isTest: false,
+          },
+        ],
+        { session: transaction },
+      );
+      invoiceId = identifier(invoice._id);
+      await InvoiceItem.insertMany(
+        input.lineItems.map((item) => ({
+          invoiceId: invoice._id,
+          companyId: company._id,
+          type: "MANUAL",
+          description: item.description,
+          quantity: item.quantity,
+          unitAmount: item.unitAmount,
+          amount: Math.round(item.quantity * item.unitAmount * 100) / 100,
+        })),
+        { session: transaction },
+      );
+    });
+  } finally {
+    await transaction.endSession();
+  }
+  return getInvoiceForCompany(invoiceId, "", true);
+}
+
+export async function editDraftInvoice(
+  invoiceId: string,
+  input: InvoiceDraftEditInput,
+) {
+  const database = await dbConnect();
+  const totals = calculateInvoiceTotals(input.lineItems, input.taxAmount);
+  const transaction = await database.startSession();
+  try {
+    await transaction.withTransaction(async () => {
+      const invoice = await Invoice.findOne({
+        _id: invoiceId,
+        status: "DRAFT",
+      }).session(transaction);
+      if (!invoice) {
+        throw new BillingError(
+          409,
+          "INVOICE_NOT_EDITABLE",
+          "Only draft invoices can be edited.",
+        );
+      }
+      Object.assign(invoice, {
+        companyName: input.billingCompanyName,
+        billingCompanyName: input.billingCompanyName,
+        billingEmail: input.billingEmail,
+        countryCode: input.countryCode,
+        currency: input.currency,
+        issueDate: input.issueDate,
+        dueDate: input.dueDate,
+        billingPeriodStart: input.issueDate,
+        billingPeriodEnd: input.dueDate,
+        baseAmount: totals.subtotal,
+        tax: totals.taxAmount,
+        subtotal: totals.subtotal,
+        taxAmount: totals.taxAmount,
+        total: totals.total,
+        paymentMethod: input.paymentMethod,
+        paymentInstructions: input.paymentInstructions,
+        paymentReference: input.paymentReference,
+        notes: input.notes,
+      });
+      await invoice.save({ session: transaction });
+      await InvoiceItem.deleteMany({ invoiceId: invoice._id }).session(
+        transaction,
+      );
+      await InvoiceItem.insertMany(
+        input.lineItems.map((item) => ({
+          invoiceId: invoice._id,
+          companyId: invoice.companyId,
+          type: "MANUAL",
+          description: item.description,
+          quantity: item.quantity,
+          unitAmount: item.unitAmount,
+          amount: Math.round(item.quantity * item.unitAmount * 100) / 100,
+        })),
+        { session: transaction },
+      );
+    });
+  } finally {
+    await transaction.endSession();
+  }
+  return getInvoiceForCompany(invoiceId, "", true);
+}
+
+export async function transitionInvoiceStatus(input: {
+  invoiceId: string;
+  nextStatus: "ISSUED" | "PAID" | "VOID";
+  paymentReference?: string;
+}) {
+  await dbConnect();
+  const invoice = await Invoice.findById(input.invoiceId);
+  if (!invoice) {
+    throw new BillingError(404, "INVOICE_NOT_FOUND", "Invoice not found.");
+  }
+  const currentStatus = storedInvoiceStatus(invoice);
+  if (!canTransitionInvoiceStatus(currentStatus, input.nextStatus)) {
+    throw new BillingError(
+      409,
+      "INVALID_INVOICE_TRANSITION",
+      `${currentStatus} invoices cannot become ${input.nextStatus}.`,
+    );
+  }
+  const now = new Date();
+  invoice.status = input.nextStatus;
+  if (input.nextStatus === "ISSUED") {
+    invoice.paymentStatus = "OPEN";
+    invoice.issuedAt = now;
+    invoice.issueDate ??= now;
+  }
+  if (input.nextStatus === "PAID") {
+    invoice.paymentStatus = "PAID";
+    invoice.paidAt = now;
+    invoice.paymentDate = now;
+    if (input.paymentReference) {
+      invoice.paymentReference = input.paymentReference;
+    }
+  }
+  if (input.nextStatus === "VOID") {
+    invoice.paymentStatus = "VOID";
+    invoice.voidedAt = now;
+  }
+  await invoice.save();
+  return getInvoiceForCompany(input.invoiceId, "", true);
+}
+
+export async function setInvoicePaymentReference(
+  invoiceId: string,
+  paymentReference: string,
+) {
+  await dbConnect();
+  const invoice = await Invoice.findById(invoiceId);
+  if (!invoice) {
+    throw new BillingError(404, "INVOICE_NOT_FOUND", "Invoice not found.");
+  }
+  if (storedInvoiceStatus(invoice) === "VOID") {
+    throw new BillingError(
+      409,
+      "VOID_INVOICE_IMMUTABLE",
+      "Void invoices cannot be changed.",
+    );
+  }
+  invoice.paymentReference = paymentReference;
+  await invoice.save();
+  return getInvoiceForCompany(invoiceId, "", true);
 }
 
 export async function getAdminBillingCatalog() {

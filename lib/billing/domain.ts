@@ -19,6 +19,75 @@ export type CouponType =
   | "ONE_TIME"
   | "RECURRING";
 
+export const INVOICE_STATUSES = [
+  "DRAFT",
+  "ISSUED",
+  "PAID",
+  "OVERDUE",
+  "VOID",
+] as const;
+
+export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
+
+export type InvoiceLineItemInput = {
+  description: string;
+  quantity: number;
+  unitAmount: number;
+};
+
+function money(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+export function calculateInvoiceTotals(
+  lineItems: InvoiceLineItemInput[],
+  taxAmount = 0,
+): { subtotal: number; taxAmount: number; total: number } {
+  if (!lineItems.length) throw new RangeError("At least one line item is required.");
+  if (!Number.isFinite(taxAmount) || taxAmount < 0) {
+    throw new RangeError("Tax amount cannot be negative.");
+  }
+  let subtotal = 0;
+  for (const item of lineItems) {
+    if (
+      !Number.isFinite(item.quantity) ||
+      item.quantity <= 0 ||
+      !Number.isFinite(item.unitAmount) ||
+      item.unitAmount < 0
+    ) {
+      throw new RangeError("Invoice line values must be non-negative.");
+    }
+    subtotal += money(item.quantity * item.unitAmount);
+  }
+  subtotal = money(subtotal);
+  const roundedTax = money(taxAmount);
+  return { subtotal, taxAmount: roundedTax, total: money(subtotal + roundedTax) };
+}
+
+export function canTransitionInvoiceStatus(
+  current: InvoiceStatus,
+  next: InvoiceStatus,
+): boolean {
+  const transitions: Record<InvoiceStatus, readonly InvoiceStatus[]> = {
+    DRAFT: ["ISSUED", "VOID"],
+    ISSUED: ["PAID", "OVERDUE", "VOID"],
+    OVERDUE: ["PAID", "VOID"],
+    PAID: [],
+    VOID: [],
+  };
+  return transitions[current].includes(next);
+}
+
+export function formatInvoiceNumber(year: number, sequence: number): string {
+  if (!Number.isInteger(year) || year < 2000 || year > 9999) {
+    throw new RangeError("Invoice year is invalid.");
+  }
+  if (!Number.isInteger(sequence) || sequence < 1 || sequence > 99_999) {
+    throw new RangeError("Invoice sequence is invalid.");
+  }
+  return `LN-${year}-${String(sequence).padStart(5, "0")}`;
+}
+
 export interface PlanLimits {
   monthlyRequests: number;
   yearlyPooledRequests?: number;

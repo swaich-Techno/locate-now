@@ -33,17 +33,23 @@ import {
   completeTestPayment,
   createAddOnCheckout,
   createCheckout,
+  createManualInvoice,
+  editDraftInvoice,
   getAdminBillingCatalog,
   getAdminBillingMetrics,
   getBillingSummary,
   getCompanyBillingCatalog,
   getInvoiceForCompany,
+  listInvoicesForAdmin,
+  listInvoicesForCompany,
   manuallyActivateSubscription,
   reactivateSubscription,
   recordManualPayment,
   runBillingMaintenance,
   scheduleDowngrade,
+  setInvoicePaymentReference,
   setOverageApproval,
+  transitionInvoiceStatus,
   updatePlanConfiguration,
   validateCouponForCompany,
 } from "./service";
@@ -51,6 +57,81 @@ import {
 const objectId = z.string().regex(/^[a-f\d]{24}$/i);
 const billingPeriodSchema = z.enum(["MONTHLY", "ANNUAL"]);
 const currencySchema = z.enum(BILLING_CURRENCIES);
+const invoiceCurrencySchema = z.enum(["USD", "CAD", "INR"]);
+
+const safePaymentInstructions = z
+  .string()
+  .trim()
+  .max(2_000)
+  .refine(
+    (value) =>
+      !/(password|passcode|cvv|api[ _-]?key|secret|bearer[ _-]?token)/i.test(
+        value,
+      ) && !/\b(?:\d[ -]*?){13,19}\b/.test(value),
+    "Payment instructions cannot contain credentials, secrets, or card data.",
+  );
+
+const invoiceDraftFields = {
+  currency: invoiceCurrencySchema,
+  billingCompanyName: z.string().trim().min(2).max(160),
+  billingEmail: z.string().trim().email().max(254),
+  countryCode: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .refine(isValidCountryCode, "Choose a valid billing country."),
+  issueDate: z.coerce.date(),
+  dueDate: z.coerce.date(),
+  lineItems: z
+    .array(
+      z
+        .object({
+          description: z.string().trim().min(1).max(500),
+          quantity: z.number().positive().max(1_000_000),
+          unitAmount: z.number().nonnegative().max(1_000_000_000),
+        })
+        .strict(),
+    )
+    .min(1)
+    .max(50),
+  taxAmount: z.number().nonnegative().max(1_000_000_000).default(0),
+  paymentMethod: z.enum(["MANUAL", "STRIPE", "RAZORPAY", "TEST"]),
+  paymentInstructions: safePaymentInstructions.optional(),
+  paymentReference: z.string().trim().max(200).optional(),
+  notes: z.string().trim().max(5_000).optional(),
+} as const;
+
+const invoiceCreateSchema = z
+  .object({ companyId: objectId, ...invoiceDraftFields })
+  .strict()
+  .refine((input) => input.dueDate >= input.issueDate, {
+    path: ["dueDate"],
+    message: "Due date cannot be before issue date.",
+  });
+
+const invoiceMutationSchema = z.union([
+  z
+    .object({ action: z.literal("EDIT"), ...invoiceDraftFields })
+    .strict()
+    .refine((input) => input.dueDate >= input.issueDate, {
+      path: ["dueDate"],
+      message: "Due date cannot be before issue date.",
+    }),
+  z.object({ action: z.literal("ISSUE") }).strict(),
+  z
+    .object({
+      action: z.literal("MARK_PAID"),
+      paymentReference: z.string().trim().max(200).optional(),
+    })
+    .strict(),
+  z.object({ action: z.literal("VOID") }).strict(),
+  z
+    .object({
+      action: z.literal("ADD_PAYMENT_REFERENCE"),
+      paymentReference: z.string().trim().min(1).max(200),
+    })
+    .strict(),
+]);
 
 const checkoutSchema = z
   .object({
@@ -354,6 +435,12 @@ export async function handleBillingGet(
     ]);
     return jsonSuccess(await getCompanyBillingCatalog(auth.companyId));
   }
+  if (path === "invoices") {
+    const auth = await requireVerifiedCompanySession(request, [
+      "COMPANY_ADMIN",
+    ]);
+    return jsonSuccess(await listInvoicesForCompany(auth.companyId));
+  }
   if (/^invoices\/[a-f\d]{24}$/i.test(path)) {
     const auth = await requireVerifiedCompanySession(request, [
       "COMPANY_ADMIN",
@@ -382,6 +469,10 @@ export async function handleBillingGet(
   if (path === "admin/catalog") {
     await requireSession(request, ["SUPER_ADMIN"]);
     return jsonSuccess(await getAdminBillingCatalog());
+  }
+  if (path === "admin/invoices") {
+    await requireSession(request, ["SUPER_ADMIN"]);
+    return jsonSuccess(await listInvoicesForAdmin());
   }
   if (/^admin\/invoices\/[a-f\d]{24}$/i.test(path)) {
     await requireSession(request, ["SUPER_ADMIN"]);
@@ -612,6 +703,30 @@ export async function handleBillingPost(
     });
     return jsonSuccess(result);
   }
+  if (path === "admin/invoices") {
+    const auth = await requireSession(request, ["SUPER_ADMIN"]);
+    const input = await readJson(request, invoiceCreateSchema);
+    const invoice = await createManualInvoice({
+      ...input,
+      taxAmount: input.taxAmount ?? 0,
+      createdById: auth.id,
+    });
+    await writeBillingAudit({
+      auth,
+      request,
+      companyId: input.companyId,
+      action: "INVOICE_CREATED",
+      entityType: "Invoice",
+      entityId: String(invoice._id),
+      after: {
+        invoiceNumber: invoice.invoiceNumber,
+        status: invoice.status,
+        currency: invoice.currency,
+        total: invoice.total,
+      },
+    });
+    return jsonSuccess(invoice, 201);
+  }
   if (path === "admin/manual-subscriptions") {
     const auth = await requireSession(request, ["SUPER_ADMIN"]);
     const input = await readJson(request, manualSubscriptionSchema);
@@ -751,6 +866,67 @@ export async function handleBillingPatch(
   path: string,
 ) {
   assertSameOrigin(request);
+  if (/^admin\/invoices\/[a-f\d]{24}$/i.test(path)) {
+    const auth = await requireSession(request, ["SUPER_ADMIN"]);
+    const invoiceId = path.split("/")[2]!;
+    const input = await readJson(request, invoiceMutationSchema);
+    const before = await getInvoiceForCompany(invoiceId, "", true);
+    let after;
+    let action: string;
+    if (input.action === "EDIT") {
+      const { action: _action, ...draft } = input;
+      void _action;
+      after = await editDraftInvoice(invoiceId, {
+        ...draft,
+        taxAmount: draft.taxAmount ?? 0,
+      });
+      action = "INVOICE_DRAFT_UPDATED";
+    } else if (input.action === "ISSUE") {
+      after = await transitionInvoiceStatus({
+        invoiceId,
+        nextStatus: "ISSUED",
+      });
+      action = "INVOICE_ISSUED";
+    } else if (input.action === "MARK_PAID") {
+      after = await transitionInvoiceStatus({
+        invoiceId,
+        nextStatus: "PAID",
+        paymentReference: input.paymentReference,
+      });
+      action = "INVOICE_PAID";
+    } else if (input.action === "VOID") {
+      after = await transitionInvoiceStatus({
+        invoiceId,
+        nextStatus: "VOID",
+      });
+      action = "INVOICE_VOIDED";
+    } else {
+      after = await setInvoicePaymentReference(
+        invoiceId,
+        input.paymentReference,
+      );
+      action = "INVOICE_PAYMENT_REFERENCE_UPDATED";
+    }
+    await writeBillingAudit({
+      auth,
+      request,
+      companyId: String(before.companyId),
+      action,
+      entityType: "Invoice",
+      entityId: invoiceId,
+      before: {
+        status: before.status,
+        total: before.total,
+        paymentReference: before.paymentReference,
+      },
+      after: {
+        status: after.status,
+        total: after.total,
+        paymentReference: after.paymentReference,
+      },
+    });
+    return jsonSuccess(after);
+  }
   if (path === "admin/plans") {
     const auth = await requireSession(request, ["SUPER_ADMIN"]);
     const input = await readJson(request, planUpdateSchema);

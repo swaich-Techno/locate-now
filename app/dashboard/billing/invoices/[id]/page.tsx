@@ -69,10 +69,12 @@ export default async function InvoicePage({
   }
 
   const currency = String(record.currency);
+  const status = String(record.status ?? record.paymentStatus);
+  const manualInvoice = String(record.planName) === "Manual invoice";
   return (
     <main className="invoice-shell">
       <div className="invoice-actions">
-        <Link href="/dashboard/billing"><ArrowLeft size={17} /> Back to billing</Link>
+        <Link href="/dashboard/billing/invoices"><ArrowLeft size={17} /> Back to invoices</Link>
         <PrintButton />
       </div>
 
@@ -89,14 +91,17 @@ export default async function InvoicePage({
         <section className="invoice-meta">
           <div>
             <small>BILL TO</small>
-            <strong>{String(record.companyName)}</strong>
+            <strong>{String(record.billingCompanyName ?? record.companyName)}</strong>
+            {record.billingEmail ? <p>{String(record.billingEmail)}</p> : null}
+            {record.countryCode ? <span>{String(record.countryCode)}</span> : null}
             <p>{String(record.billingAddress || "Billing address not provided")}</p>
             {record.taxIdentificationNumber ? <span>Tax ID: {String(record.taxIdentificationNumber)}</span> : null}
           </div>
           <dl>
-            <div><dt>Issue date</dt><dd>{date(record.createdAt)}</dd></div>
-            <div><dt>Billing period</dt><dd>{date(record.billingPeriodStart)} – {date(record.billingPeriodEnd)}</dd></div>
-            <div><dt>Payment status</dt><dd className={`invoice-status status-${String(record.paymentStatus).toLowerCase()}`}>{String(record.paymentStatus)}</dd></div>
+            <div><dt>Issue date</dt><dd>{date(record.issueDate ?? record.createdAt)}</dd></div>
+            <div><dt>Due date</dt><dd>{date(record.dueDate ?? record.billingPeriodEnd)}</dd></div>
+            <div><dt>Status</dt><dd className={`invoice-status status-${status.toLowerCase()}`}>{status}</dd></div>
+            {record.paymentMethod ? <div><dt>Payment method</dt><dd>{String(record.paymentMethod)}</dd></div> : null}
             {record.paymentReference ? <div><dt>Payment reference</dt><dd>{String(record.paymentReference)}</dd></div> : null}
           </dl>
         </section>
@@ -124,14 +129,21 @@ export default async function InvoicePage({
             <p>Tax-ready structured record. Local tax compliance is not claimed until configuration is reviewed by a qualified professional.</p>
           </div>
           <dl>
-            <div><dt>Base amount</dt><dd>{money(Number(record.baseAmount), currency)}</dd></div>
-            <div><dt>Discount</dt><dd>−{money(Number(record.discount), currency)}</dd></div>
-            <div><dt>Overage</dt><dd>{money(Number(record.overageCharges), currency)}</dd></div>
-            <div><dt>Add-ons</dt><dd>{money(Number(record.addOnCharges), currency)}</dd></div>
-            <div><dt>Tax</dt><dd>{money(Number(record.tax), currency)}</dd></div>
+            <div><dt>Subtotal</dt><dd>{money(Number(record.subtotal), currency)}</dd></div>
+            {!manualInvoice ? <div><dt>Discount</dt><dd>−{money(Number(record.discount), currency)}</dd></div> : null}
+            {!manualInvoice ? <div><dt>Overage</dt><dd>{money(Number(record.overageCharges), currency)}</dd></div> : null}
+            {!manualInvoice ? <div><dt>Add-ons</dt><dd>{money(Number(record.addOnCharges), currency)}</dd></div> : null}
+            <div><dt>Tax</dt><dd>{money(Number(record.taxAmount), currency)}</dd></div>
             <div className="invoice-total"><dt>Total</dt><dd>{money(Number(record.total), currency)}</dd></div>
           </dl>
         </section>
+
+        {record.paymentInstructions || record.notes ? (
+          <section className="invoice-details">
+            {record.paymentInstructions ? <div><small>PAYMENT INSTRUCTIONS</small><p>{String(record.paymentInstructions)}</p></div> : null}
+            {record.notes ? <div><small>NOTES</small><p>{String(record.notes)}</p></div> : null}
+          </section>
+        ) : null}
 
         <footer className="invoice-footer">
           <span>Locate Now</span>

@@ -386,6 +386,14 @@ paymentSchema.index({ companyId: 1, createdAt: -1 });
 paymentSchema.index({ status: 1, processingStartedAt: 1 });
 paymentSchema.index({ provider: 1, providerEventOccurredAt: -1 });
 
+const invoiceSequenceSchema = new Schema(
+  {
+    year: { type: Number, required: true, unique: true, min: 2000, max: 9999 },
+    value: { type: Number, required: true, min: 0, max: 99_999, default: 0 },
+  },
+  timestamps,
+);
+
 const invoiceSchema = new Schema(
   {
     invoiceNumber: { type: String, required: true, unique: true },
@@ -397,6 +405,9 @@ const invoiceSchema = new Schema(
       required: true,
     },
     companyName: { type: String, required: true },
+    billingCompanyName: { type: String, trim: true, maxlength: 160 },
+    billingEmail: { type: String, trim: true, lowercase: true, maxlength: 254 },
+    countryCode: { type: String, trim: true, uppercase: true, minlength: 2, maxlength: 2 },
     billingAddress: { type: String, default: "" },
     taxIdentificationNumber: String,
     planName: { type: String, required: true },
@@ -409,6 +420,24 @@ const invoiceSchema = new Schema(
     tax: { type: Number, required: true, default: 0, min: 0 },
     total: { type: Number, required: true, min: 0 },
     currency: { type: String, enum: BILLING_CURRENCIES, required: true },
+    status: {
+      type: String,
+      enum: ["DRAFT", "ISSUED", "PAID", "OVERDUE", "VOID"],
+    },
+    issueDate: Date,
+    dueDate: Date,
+    subtotal: { type: Number, min: 0 },
+    taxAmount: { type: Number, min: 0, default: 0 },
+    paymentMethod: {
+      type: String,
+      enum: ["MANUAL", "STRIPE", "RAZORPAY", "TEST"],
+    },
+    paymentInstructions: { type: String, trim: true, maxlength: 2_000 },
+    notes: { type: String, trim: true, maxlength: 5_000 },
+    issuedAt: Date,
+    paidAt: Date,
+    voidedAt: Date,
+    createdById: { type: objectId, ref: "User" },
     paymentStatus: {
       type: String,
       enum: ["DRAFT", "OPEN", "PAID", "FAILED", "VOID", "REFUNDED"],
@@ -427,6 +456,7 @@ const invoiceSchema = new Schema(
   timestamps,
 );
 invoiceSchema.index({ companyId: 1, createdAt: -1 });
+invoiceSchema.index({ companyId: 1, status: 1, dueDate: 1 });
 invoiceSchema.index(
   { paymentId: 1 },
   {
@@ -442,7 +472,15 @@ const invoiceItemSchema = new Schema(
     companyId: { type: objectId, ref: "Company", required: true },
     type: {
       type: String,
-      enum: ["PLAN", "DISCOUNT", "OVERAGE", "ADD_ON", "TAX", "CREDIT"],
+      enum: [
+        "PLAN",
+        "DISCOUNT",
+        "OVERAGE",
+        "ADD_ON",
+        "TAX",
+        "CREDIT",
+        "MANUAL",
+      ],
       required: true,
     },
     description: { type: String, required: true, maxlength: 500 },
@@ -751,6 +789,11 @@ export const SubscriptionUsage = registered(
   "subscriptionUsages",
 );
 export const Payment = registered("Payment", paymentSchema, "payments");
+export const InvoiceSequence = registered(
+  "InvoiceSequence",
+  invoiceSequenceSchema,
+  "invoiceSequences",
+);
 export const Invoice = registered("Invoice", invoiceSchema, "invoices");
 export const InvoiceItem = registered(
   "InvoiceItem",

@@ -253,6 +253,35 @@
   font-size: 0.82rem;
 }
 
+.invoice-details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  padding-top: 30px;
+}
+
+.invoice-details > div {
+  padding: 14px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+
+.invoice-details small {
+  color: var(--faint);
+  font-size: 0.55rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.invoice-details p {
+  margin: 7px 0 0;
+  color: var(--muted);
+  font-size: 0.62rem;
+  line-height: 1.6;
+  white-space: pre-line;
+}
+
 .invoice-footer {
   justify-content: space-between;
   padding-top: 20px;
@@ -270,6 +299,7 @@
   .invoice-header,
   .invoice-meta,
   .invoice-summary { align-items: flex-start; flex-direction: column; }
+  .invoice-details { grid-template-columns: 1fr; }
   .invoice-meta dl,
   .invoice-summary dl { width: 100%; min-width: 0; }
   .invoice-footer { margin-top: 80px; }

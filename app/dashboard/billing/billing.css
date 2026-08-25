@@ -997,6 +997,17 @@
   font-size: 0.55rem;
   font-weight: 750;
 }
+.section-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.section-card-actions > a {
+  color: var(--primary);
+  font-size: 0.61rem;
+  font-weight: 750;
+  text-decoration: none;
+}
 
 .billing-table-wrap { overflow-x: auto; }
 .billing-table {
@@ -1049,6 +1060,21 @@
 .table-status.status-cancelled { color: var(--danger); background: var(--danger-soft); }
 .test-chip { color: #7c3aed; background: #f5f3ff; }
 .table-empty { padding: 30px !important; text-align: center; }
+.invoice-list-heading { align-items: center; }
+.invoice-list-back {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  color: var(--primary);
+  background: #fff;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  font-size: 0.64rem;
+  font-weight: 750;
+  text-decoration: none;
+}
 .tax-notice {
   display: flex;
   align-items: center;

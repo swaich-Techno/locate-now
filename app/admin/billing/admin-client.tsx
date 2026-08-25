@@ -56,6 +56,7 @@ import {
   defaultCurrencyForRegion,
 } from "@/lib/billing/domain";
 import { AdminTestTrackingTool } from "./test-tracking-tool";
+import { InvoiceLiteAdmin } from "./invoice-lite-admin";
 
 type Identifier = string;
 type Dictionary<T> = Record<string, T>;
@@ -2363,6 +2364,10 @@ export function AdminBillingClient({
             <WalletCards size={18} aria-hidden="true" />
             Subscriptions
           </a>
+          <a href="#invoices" onClick={closeMobileNav}>
+            <ReceiptText size={18} aria-hidden="true" />
+            Invoices
+          </a>
           <a href="#catalog" onClick={closeMobileNav}>
             <Layers3 size={18} aria-hidden="true" />
             Plan catalog
@@ -2878,6 +2883,8 @@ export function AdminBillingClient({
                 )}
               </div>
             </section>
+
+            <InvoiceLiteAdmin companies={catalog.companies} />
 
             <section id="catalog" className="ln-admin-section">
               <SectionHeading

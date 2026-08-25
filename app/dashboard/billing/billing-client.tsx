@@ -929,7 +929,7 @@ export function BillingClient() {
       {tab === "history" && (
         <section className="history-section">
           <div className="history-card">
-            <div className="section-card-heading"><div><small>INVOICES</small><h2>Invoice history</h2></div><span className="tax-label">Tax-ready, review required</span></div>
+            <div className="section-card-heading"><div><small>INVOICES</small><h2>Invoice history</h2></div><div className="section-card-actions"><span className="tax-label">Tax-ready, review required</span><Link href="/dashboard/billing/invoices">All invoices</Link></div></div>
             <div className="billing-table-wrap">
               <table className="billing-table">
                 <thead><tr><th>Invoice</th><th>Plan</th><th>Date</th><th>Status</th><th>Amount</th><th /></tr></thead>
