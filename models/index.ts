@@ -8,3 +8,4 @@ export * from "./business-verification";
 export * from "./business-identity-claim";
 export * from "./trial";
 export * from "./tracking-link-issuance";
+export * from "./demo-session";

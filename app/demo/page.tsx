@@ -2,15 +2,12 @@ import type { Metadata } from "next";
 import { DemoClient } from "./demo-client";
 
 export const metadata: Metadata = {
-  title: "Safe location-request demo",
+  title: "Live two-device location demo",
   description:
-    "Try the Locate Now driver consent flow without creating an account or storing a location.",
+    "Send a temporary driver link and receive consented coordinates in a two-device Locate Now demo.",
   robots: { index: false, follow: false },
 };
 
 export default function DemoPage() {
-  const appOrigin = (
-    process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000"
-  ).replace(/\/+$/, "");
-  return <DemoClient demoUrl={`${appOrigin}/demo`} />;
+  return <DemoClient />;
 }

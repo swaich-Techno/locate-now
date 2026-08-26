@@ -20,6 +20,13 @@ const demo = readFileSync(
   new URL("../app/demo/demo-client.tsx", import.meta.url),
   "utf8",
 );
+const demoRecipient = readFileSync(
+  new URL(
+    "../app/demo/share/[token]/recipient-client.tsx",
+    import.meta.url,
+  ),
+  "utf8",
+);
 const requestRoute = readFileSync(
   new URL("../app/api/requests/route.ts", import.meta.url),
   "utf8",
@@ -163,12 +170,15 @@ describe("B2B MVP public presentation", () => {
     expect(authForm).not.toContain("activates when provider");
   });
 
-  it("keeps the public demo device-only and permission based", () => {
-    expect(demo).toContain('navigator.geolocation.getCurrentPosition');
-    expect(demo).toContain("Share My Location");
-    expect(demo).toContain("never sent to Locate Now");
-    expect(demo).toContain('setState("EXPIRED")');
-    expect(demo).toContain("setReading(null)");
-    expect(demo).not.toContain('fetch(');
+  it("keeps the public demo temporary, two-device, and permission based", () => {
+    expect(demo).toContain('fetch("/api/demo/sessions"');
+    expect(demo).toContain("Start Live Demo");
+    expect(demo).toContain("Copy Coordinates");
+    expect(demo).toContain("Copy Map Link");
+    expect(demo).not.toContain("navigator.geolocation");
+    expect(demoRecipient).toContain("navigator.geolocation.watchPosition");
+    expect(demoRecipient).toContain("Share My Location");
+    expect(demoRecipient).toContain("Decline");
+    expect(demoRecipient).toContain("Stop Sharing");
   });
 });

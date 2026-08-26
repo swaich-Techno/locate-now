@@ -1573,7 +1573,7 @@ p {
   }
 }
 
-/* Device-only demonstration */
+/* Two-device live demonstration */
 
 .demo-shell {
   min-height: 100svh;
@@ -1692,6 +1692,43 @@ p {
   border-radius: 13px;
 }
 
+.demo-start-panel {
+  min-height: 330px;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 18px;
+  padding: 28px;
+  color: var(--primary);
+  background: var(--canvas);
+  border: 1px dashed var(--line-strong);
+  border-radius: 13px;
+  text-align: center;
+}
+
+.demo-start-panel p {
+  max-width: 280px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.6;
+}
+
+.demo-link-value {
+  overflow: hidden;
+  margin: 0;
+  padding: 11px 12px;
+  color: var(--muted);
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.62rem;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .demo-safety-note {
   display: flex;
   align-items: flex-start;
@@ -1784,9 +1821,21 @@ p {
 }
 
 .demo-state.state-denied .demo-state-icon,
-.demo-state.state-error .demo-state-icon {
+.demo-state.state-error .demo-state-icon,
+.demo-state.state-declined .demo-state-icon {
   color: var(--danger);
   background: var(--danger-soft);
+}
+
+.demo-state.state-live .demo-state-icon {
+  color: var(--success);
+  background: var(--success-soft);
+}
+
+.demo-state.state-delayed .demo-state-icon,
+.demo-state.state-offline .demo-state-icon {
+  color: var(--warning);
+  background: var(--warning-soft);
 }
 
 .demo-state h2 {
@@ -1811,6 +1860,24 @@ p {
   margin-bottom: 20px;
   border: 1px solid var(--line);
   border-radius: 10px;
+}
+
+.demo-map-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 16px;
+  margin: 0 0 18px;
+}
+
+.demo-map-actions .track-map-link {
+  margin-top: 0;
+}
+
+.demo-state > .track-stop,
+.demo-state > .track-primary {
+  margin-top: 10px;
 }
 
 .demo-driver-footer {
