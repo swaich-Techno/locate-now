@@ -10,6 +10,7 @@ import { cookies } from "next/headers";
 import type { NextResponse } from "next/server";
 import { dbConnect } from "./db";
 import { HttpError } from "./http";
+import { RuntimeDiagnosticError } from "./runtime-diagnostics";
 import {
   TwoFactorChallenge,
   AuthRateBucket,
@@ -366,7 +367,8 @@ function rateLimitSecret(): Buffer {
     process.env.AUTH_RATE_LIMIT_SECRET?.trim() ||
     process.env.AUTH_SECRET?.trim();
   if (!configured || configured.length < 32) {
-    throw new Error(
+    throw new RuntimeDiagnosticError(
+      "REQUIRED_SECRET_MISSING",
       "AUTH_RATE_LIMIT_SECRET or AUTH_SECRET must contain at least 32 characters.",
     );
   }

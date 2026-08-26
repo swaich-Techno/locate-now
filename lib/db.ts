@@ -1,4 +1,8 @@
 import mongoose from "mongoose";
+import {
+  mongoConnectionDiagnostic,
+  RuntimeDiagnosticError,
+} from "./runtime-diagnostics";
 
 type MongooseCache = {
   connection: typeof mongoose | null;
@@ -16,17 +20,27 @@ const cache: MongooseCache = globalThis.__locateNowMongoose ?? {
 
 globalThis.__locateNowMongoose = cache;
 
-function mongoSettings() {
-  const uri = process.env.MONGODB_URI?.trim();
+type MongoEnvironment = {
+  MONGODB_URI?: string;
+  MONGODB_DB_NAME?: string;
+};
+
+export function mongoSettings(environment?: MongoEnvironment) {
+  const settings = environment ?? {
+    MONGODB_URI: process.env.MONGODB_URI,
+    MONGODB_DB_NAME: process.env.MONGODB_DB_NAME,
+  };
+  const uri = settings.MONGODB_URI?.trim();
   if (!uri) {
-    throw new Error(
+    throw new RuntimeDiagnosticError(
+      "MONGODB_URI_MISSING",
       "MONGODB_URI is not configured. Add a MongoDB Atlas connection string before using Locate Now.",
     );
   }
 
   return {
     uri,
-    databaseName: process.env.MONGODB_DB_NAME?.trim() || "locate_now",
+    databaseName: settings.MONGODB_DB_NAME?.trim() || "locate_now",
   };
 }
 
@@ -49,7 +63,7 @@ export async function dbConnect(): Promise<typeof mongoose> {
       .then((connection) => connection)
       .catch((error: unknown) => {
         cache.promise = null;
-        throw error;
+        throw mongoConnectionDiagnostic(error);
       });
   }
 

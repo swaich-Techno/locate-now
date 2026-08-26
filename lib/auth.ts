@@ -8,6 +8,7 @@ import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import { dbConnect } from "@/lib/db";
 import { HttpError } from "@/lib/http";
+import { RuntimeDiagnosticError } from "@/lib/runtime-diagnostics";
 import {
   BusinessVerification,
   Company,
@@ -60,7 +61,10 @@ declare global {
 function authSettings() {
   const secret = process.env.AUTH_SECRET?.trim();
   if (!secret || secret.length < 32) {
-    throw new Error("AUTH_SECRET must contain at least 32 characters.");
+    throw new RuntimeDiagnosticError(
+      "REQUIRED_SECRET_MISSING",
+      "AUTH_SECRET must contain at least 32 characters.",
+    );
   }
 
   const configuredTtl = Number(process.env.AUTH_SESSION_TTL_SECONDS);

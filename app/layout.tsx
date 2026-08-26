@@ -1,9 +1,10 @@
 import type { Metadata, Viewport } from "next";
 import "@fontsource-variable/plus-jakarta-sans";
+import { resolveAppOrigin } from "@/lib/app-origin";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000"),
+  metadataBase: new URL(resolveAppOrigin()),
   title: {
     default: "Locate Now — Exact driver location from one secure link",
     template: "%s | Locate Now",
