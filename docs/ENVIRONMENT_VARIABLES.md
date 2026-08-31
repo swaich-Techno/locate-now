@@ -85,6 +85,8 @@ https://YOUR_DOMAIN/api/auth/oauth/linkedin/callback
 | --- | --- | --- | --- |
 | `RESEND_API_KEY` | Required for production verification/reset email | Resend secret | Shared server-side delivery credential. |
 | `EMAIL_VERIFICATION_EMAIL_FROM` | Recommended | RFC-style sender on verified domain | Work-email verification sender. Falls back to password-reset, then billing sender. |
+| `VERIFICATION_REVIEW_EMAIL_TO` | Required for emailed manual review | Comma-separated administrator email addresses; maximum 5 | Receives company-review notifications with authenticated document links. Private documents are never attached. Falls back to `SUPER_ADMIN_EMAIL`. |
+| `VERIFICATION_REVIEW_EMAIL_FROM` | Recommended | RFC-style sender on verified domain | Sender for administrator company-review notifications. Falls back to the existing verification/security sender chain. |
 | `EMAIL_VERIFICATION_TTL_MINUTES` | Optional | Default 60; integer 10–1,440 | Single-use email-verification lifetime. Invalid values use 60. |
 | `EMAIL_VERIFICATION_EXPOSE_DEV_LINK` | Development only | Default false | When `true` outside production, returns a diagnostic verification URL. Production ignores the diagnostic behavior. Never enable in Production. |
 | `PASSWORD_RESET_EMAIL_FROM` | Required for reset delivery | Sender on verified domain | Password-reset sender. Falls back to billing sender. |
@@ -95,6 +97,8 @@ Example:
 ```dotenv
 RESEND_API_KEY=
 EMAIL_VERIFICATION_EMAIL_FROM=Locate Now Verification <verify@example.com>
+VERIFICATION_REVIEW_EMAIL_TO=
+VERIFICATION_REVIEW_EMAIL_FROM=Locate Now Verification Review <review@example.com>
 EMAIL_VERIFICATION_TTL_MINUTES=60
 EMAIL_VERIFICATION_EXPOSE_DEV_LINK=false
 PASSWORD_RESET_EMAIL_FROM=Locate Now Security <security@example.com>

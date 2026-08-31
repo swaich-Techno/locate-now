@@ -1,6 +1,7 @@
 import { Types, type ClientSession } from "mongoose";
 import { dbConnect } from "../db";
 import { HttpError } from "../http";
+import { logStructuredEvent } from "../observability";
 import {
   BusinessVerification,
   type BusinessVerificationDocument,
@@ -33,6 +34,7 @@ import {
   verifiedBusinessPhoneHash,
   verifiedRepresentativePhoneHash,
 } from "./identity-claims";
+import { sendVerificationReviewEmail } from "./verification-review-email";
 
 export interface BusinessVerificationDraftInput {
   companyId: Types.ObjectId;
@@ -82,6 +84,7 @@ export interface VerificationDraftUpdate {
 }
 
 export const ADMIN_VERIFICATION_ACTIONS = [
+  "EMAIL_REVIEW_PACKET",
   "APPROVE",
   "REJECT",
   "REQUEST_MORE_INFORMATION",
@@ -152,6 +155,7 @@ export interface AdminVerificationView extends CompanyVerificationView {
   internalNotes: string | null;
   verificationResult: Record<string, unknown> | null;
   reviewedBy: string | null;
+  reviewNotificationSentAt: string | null;
 }
 
 type VerificationSerializationInput =
@@ -310,6 +314,7 @@ export function serializeAdminVerification(
     reviewedBy: record.reviewedBy
       ? objectIdValue(record.reviewedBy)
       : null,
+    reviewNotificationSentAt: dateValue(record.reviewNotificationSentAt),
   };
 }
 
@@ -318,6 +323,14 @@ export function canApplyAdminVerificationAction(
   action: AdminVerificationAction,
 ): boolean {
   if (action === "SAVE_NOTES") return true;
+  if (action === "EMAIL_REVIEW_PACKET") {
+    return [
+      "SUBMITTED",
+      "AUTOMATIC_REVIEW",
+      "MANUAL_REVIEW",
+      "REJECTED",
+    ].includes(status);
+  }
   if (action === "APPROVE") {
     return [
       "SUBMITTED",
@@ -576,6 +589,98 @@ const PRIVATE_VERIFICATION_IDENTITY_FIELDS = [
   "+verificationResult",
 ].join(" ");
 
+export async function emailBusinessVerificationReviewPacket(input: {
+  verificationId: string;
+  actor: VerificationActor;
+}): Promise<AdminVerificationView> {
+  const connection = await dbConnect();
+  const verification = await BusinessVerification.findById(
+    input.verificationId,
+  ).select(PRIVATE_VERIFICATION_IDENTITY_FIELDS);
+  if (!verification) {
+    throw new HttpError(
+      404,
+      "BUSINESS_VERIFICATION_NOT_FOUND",
+      "Business verification was not found.",
+    );
+  }
+  if (
+    !canApplyAdminVerificationAction(
+      verification.verificationStatus,
+      "EMAIL_REVIEW_PACKET",
+    )
+  ) {
+    throw new HttpError(
+      409,
+      "VERIFICATION_REVIEW_EMAIL_UNAVAILABLE",
+      "A review email is not available for this verification state.",
+    );
+  }
+
+  const submittedAt = verification.submittedAt ?? verification.updatedAt;
+  const delivery = await sendVerificationReviewEmail({
+    verificationId: verification._id.toString(),
+    legalBusinessName: verification.legalBusinessName,
+    businessEmail: verification.businessEmail,
+    submittedAt,
+    documents: documentSummaries(verification.verificationDocuments),
+  });
+  if (delivery !== "SENT") {
+    throw new HttpError(
+      503,
+      "VERIFICATION_REVIEW_EMAIL_NOT_CONFIGURED",
+      "Administrator review email is not configured.",
+    );
+  }
+
+  const session = await connection.startSession();
+  const committed: { verification: BusinessVerificationDocument | null } = {
+    verification: null,
+  };
+  try {
+    await session.withTransaction(async () => {
+      const sentAt = new Date();
+      const updated = await BusinessVerification.findOneAndUpdate(
+        {
+          _id: verification._id,
+          verificationStatus: verification.verificationStatus,
+        },
+        { $set: { reviewNotificationSentAt: sentAt } },
+        { new: true, session },
+      ).select(PRIVATE_VERIFICATION_IDENTITY_FIELDS);
+      if (!updated) {
+        throw new HttpError(
+          409,
+          "VERIFICATION_STATE_CHANGED",
+          "The verification changed while the review email was being recorded.",
+        );
+      }
+      await writeVerificationAudit({
+        verification: updated,
+        actor: input.actor,
+        action: "BUSINESS_VERIFICATION_REVIEW_EMAIL_SENT",
+        beforeStatus: verification.verificationStatus,
+        metadata: { documentCount: updated.verificationDocuments.length },
+        session,
+      });
+      committed.verification = updated;
+    });
+  } finally {
+    await session.endSession();
+  }
+
+  if (!committed.verification) {
+    throw new HttpError(
+      409,
+      "VERIFICATION_STATE_CHANGED",
+      "The review email could not be recorded.",
+    );
+  }
+  return serializeAdminVerification(
+    committed.verification.toObject() as VerificationSerializationInput,
+  );
+}
+
 function verifiedPhoneHashFields(
   verification: Pick<
     BusinessVerificationDocument,
@@ -777,6 +882,7 @@ export async function submitBusinessVerification(
           $set: {
             verificationStatus: "SUBMITTED",
             submittedAt,
+            reviewNotificationSentAt: null,
             rejectionReason: null,
             reviewMessage: null,
           },
@@ -873,6 +979,31 @@ export async function submitBusinessVerification(
     });
   }
 
+  if (
+    canApplyAdminVerificationAction(
+      verification.verificationStatus,
+      "EMAIL_REVIEW_PACKET",
+    )
+  ) {
+    try {
+      await emailBusinessVerificationReviewPacket({
+        verificationId: verification._id.toString(),
+        actor,
+      });
+    } catch (error) {
+      logStructuredEvent({
+        level: "warn",
+        event: "verification_review_email_not_sent",
+        code:
+          error instanceof HttpError
+            ? error.code
+            : "VERIFICATION_REVIEW_EMAIL_FAILED",
+        status: error instanceof HttpError ? error.status : 500,
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
+    }
+  }
+
   return serializeCompanyVerification(
     verification.toObject() as VerificationSerializationInput,
   );
@@ -908,6 +1039,23 @@ export async function appealBusinessVerification(
     beforeStatus,
     metadata: { appealSubmitted: true },
   });
+  try {
+    await emailBusinessVerificationReviewPacket({
+      verificationId: verification._id.toString(),
+      actor,
+    });
+  } catch (error) {
+    logStructuredEvent({
+      level: "warn",
+      event: "verification_review_email_not_sent",
+      code:
+        error instanceof HttpError
+          ? error.code
+          : "VERIFICATION_REVIEW_EMAIL_FAILED",
+      status: error instanceof HttpError ? error.status : 500,
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
+  }
   return serializeCompanyVerification(
     verification.toObject() as VerificationSerializationInput,
   );
@@ -920,6 +1068,12 @@ export async function reviewBusinessVerification(input: {
   internalNotes?: string;
   actor: VerificationActor;
 }): Promise<AdminVerificationView> {
+  if (input.action === "EMAIL_REVIEW_PACKET") {
+    return emailBusinessVerificationReviewPacket({
+      verificationId: input.verificationId,
+      actor: input.actor,
+    });
+  }
   const connection = await dbConnect();
   const session = await connection.startSession();
   const committed: { verification: BusinessVerificationDocument | null } = {
@@ -974,6 +1128,13 @@ export async function reviewBusinessVerification(input: {
 
       let nextStatus = beforeStatus;
       if (input.action === "APPROVE") {
+        if (!verification.reviewNotificationSentAt) {
+          throw new HttpError(
+            409,
+            "VERIFICATION_REVIEW_EMAIL_REQUIRED",
+            "Email the administrator review packet before approving this company.",
+          );
+        }
         assertVerificationSubmissionComplete(verification);
         await reserveBusinessIdentityClaims({
           verification,
@@ -1009,6 +1170,7 @@ export async function reviewBusinessVerification(input: {
         nextStatus = "DRAFT";
         Object.assign(fields, {
           verificationStatus: nextStatus,
+          reviewNotificationSentAt: null,
           rejectionReason: null,
           reviewMessage: input.reason!.trim(),
         });

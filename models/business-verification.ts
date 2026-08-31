@@ -109,6 +109,7 @@ export interface BusinessVerificationRecord {
   reviewedBy?: Types.ObjectId | null;
   reviewedAt?: Date | null;
   submittedAt?: Date | null;
+  reviewNotificationSentAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -446,6 +447,7 @@ const businessVerificationSchema =
       },
       reviewedAt: { type: Date, default: null },
       submittedAt: { type: Date, default: null },
+      reviewNotificationSentAt: { type: Date, default: null },
     },
     { timestamps: true, versionKey: false },
   );

@@ -13,6 +13,7 @@ import {
   LoaderCircle,
   LocateFixed,
   LogOut,
+  MailCheck,
   Menu,
   RefreshCw,
   Search,
@@ -296,6 +297,8 @@ export function AdminVerificationClient({
         text:
           action === "SAVE_NOTES"
             ? "Internal notes saved."
+            : action === "EMAIL_REVIEW_PACKET"
+              ? "Secure administrator review packet emailed."
             : `${readable(action)} recorded.`,
       });
       await Promise.all([
@@ -799,6 +802,15 @@ export function AdminVerificationClient({
                             <span>
                               <strong>{document.documentType}</strong>
                               <small>{dateTime(document.uploadedAt)}</small>
+                              {document.id && (
+                                <a
+                                  href={`/api/admin/verifications/${verification.id}/documents/${document.id}`}
+                                  rel="noreferrer"
+                                  target="_blank"
+                                >
+                                  Open secure document
+                                </a>
+                              )}
                             </span>
                           </li>
                         ))}
@@ -808,6 +820,27 @@ export function AdminVerificationClient({
                       Storage object keys and encrypted document metadata are
                       intentionally redacted from this response.
                     </p>
+                  </section>
+
+                  <section className="verification-private-documents">
+                    <h3>
+                      <MailCheck aria-hidden="true" size={17} />
+                      Administrator review email
+                    </h3>
+                    <p>
+                      {verification.reviewNotificationSentAt
+                        ? `Sent ${dateTime(verification.reviewNotificationSentAt)}. Approval is enabled after the evidence is reviewed.`
+                        : "Not sent. Company approval remains disabled until the secure review packet is delivered."}
+                    </p>
+                    <button
+                      className="ln-admin-button is-secondary"
+                      disabled={Boolean(busy)}
+                      onClick={() => void review("EMAIL_REVIEW_PACKET")}
+                      type="button"
+                    >
+                      <MailCheck aria-hidden="true" size={17} />
+                      Email review packet
+                    </button>
                   </section>
 
                   <section className="verification-review-controls">
@@ -850,7 +883,10 @@ export function AdminVerificationClient({
                     <div className="verification-decision-actions">
                       <button
                         className="ln-admin-button is-primary"
-                        disabled={Boolean(busy)}
+                        disabled={
+                          Boolean(busy) ||
+                          !verification.reviewNotificationSentAt
+                        }
                         onClick={() => void review("APPROVE")}
                         type="button"
                       >
