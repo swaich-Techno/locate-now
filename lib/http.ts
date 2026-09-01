@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { type ZodType, ZodError } from "zod";
 import { logStructuredEvent } from "./observability";
+import { classifyRuntimeFailure } from "./runtime-diagnostics";
 
 export class HttpError extends Error {
   constructor(
@@ -284,8 +285,8 @@ export function handleRouteError(error: unknown): NextResponse {
 
   logStructuredEvent({
     level: "error",
-    event: "database_or_internal_failure",
-    code: "INTERNAL_ERROR",
+    event: "server_runtime_failure",
+    code: classifyRuntimeFailure(error),
     status: 500,
     errorName: error instanceof Error ? error.name : "UnknownError",
   });
