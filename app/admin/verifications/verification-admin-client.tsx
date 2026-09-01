@@ -32,6 +32,8 @@ import type {
   AdminVerificationAction,
   AdminVerificationView,
 } from "@/lib/business/service";
+import { MANUAL_EVIDENCE_ATTESTATION_TEXT } from "@/lib/business/service";
+import type { ManualEvidenceReviewSource } from "@/models/business-verification";
 import {
   BUSINESS_TYPE_LABELS,
   type BusinessType,
@@ -101,13 +103,30 @@ const STATUSES = [
   "",
   "DRAFT",
   "SUBMITTED",
-  "AUTOMATIC_REVIEW",
   "MANUAL_REVIEW",
   "VERIFIED",
   "REJECTED",
   "SUSPENDED",
   "EXPIRED",
 ] as const;
+
+const REVIEW_SOURCES: Array<{
+  value: ManualEvidenceReviewSource;
+  label: string;
+}> = [
+  {
+    value: "EMAIL_CHANNEL",
+    label: "Approved verification email channel",
+  },
+  {
+    value: "UPLOADED_DOCUMENTS",
+    label: "Uploaded verification documents",
+  },
+  {
+    value: "BOTH",
+    label: "Email channel and uploaded documents",
+  },
+];
 
 function readable(value: string) {
   return value
@@ -144,6 +163,12 @@ export function AdminVerificationClient({
   const [loading, setLoading] = useState(true);
   const [reason, setReason] = useState("");
   const [internalNotes, setInternalNotes] = useState("");
+  const [reviewSource, setReviewSource] =
+    useState<ManualEvidenceReviewSource>("EMAIL_CHANNEL");
+  const [documentCategoriesReviewed, setDocumentCategoriesReviewed] =
+    useState<string[]>([]);
+  const [emailThreadReference, setEmailThreadReference] = useState("");
+  const [attestationConfirmed, setAttestationConfirmed] = useState(false);
   const [message, setMessage] = useState<{
     tone: "success" | "error";
     text: string;
@@ -215,6 +240,19 @@ export function AdminVerificationClient({
         setDetail(next);
         setInternalNotes(next.verification.internalNotes ?? "");
         setReason("");
+        const categories = [
+          ...new Set(
+            next.verification.documents.map(
+              (document) => document.documentType,
+            ),
+          ),
+        ];
+        setDocumentCategoriesReviewed(categories);
+        setReviewSource(
+          categories.length > 0 ? "BOTH" : "EMAIL_CHANNEL",
+        );
+        setEmailThreadReference("");
+        setAttestationConfirmed(false);
       } catch (error) {
         setMessage({
           tone: "error",
@@ -268,6 +306,32 @@ export function AdminVerificationClient({
       });
       return;
     }
+    if (action === "APPROVE") {
+      if (documentCategoriesReviewed.length === 0) {
+        setMessage({
+          tone: "error",
+          text: "Select at least one document category you reviewed.",
+        });
+        return;
+      }
+      if (!attestationConfirmed) {
+        setMessage({
+          tone: "error",
+          text: "Confirm the manual evidence attestation before approving.",
+        });
+        return;
+      }
+      if (
+        (reviewSource === "EMAIL_CHANNEL" || reviewSource === "BOTH") &&
+        !detail.verification.reviewNotificationSentAt
+      ) {
+        setMessage({
+          tone: "error",
+          text: "Email the administrator review packet before approving email-channel evidence.",
+        });
+        return;
+      }
+    }
     if (
       action !== "SAVE_NOTES" &&
       !window.confirm(
@@ -289,6 +353,21 @@ export function AdminVerificationClient({
             action,
             ...(requiresReason ? { reason: reason.trim() } : {}),
             internalNotes,
+            ...(action === "APPROVE"
+              ? {
+                  attestation: {
+                    reviewSource,
+                    documentCategoriesReviewed,
+                    ...(emailThreadReference.trim()
+                      ? {
+                          emailThreadReference:
+                            emailThreadReference.trim(),
+                        }
+                      : {}),
+                    attestationConfirmed: true as const,
+                  },
+                }
+              : {}),
           }),
         },
       );
@@ -325,6 +404,20 @@ export function AdminVerificationClient({
   }
 
   const verification = detail?.verification;
+  const availableDocumentCategories = [
+    ...new Set(
+      (verification?.documents ?? []).map(
+        (document) => document.documentType,
+      ),
+    ),
+  ];
+  const requiresReviewEmail =
+    reviewSource === "EMAIL_CHANNEL" || reviewSource === "BOTH";
+  const canApprove =
+    Boolean(verification) &&
+    documentCategoriesReviewed.length > 0 &&
+    attestationConfirmed &&
+    (!requiresReviewEmail || Boolean(verification?.reviewNotificationSentAt));
 
   return (
     <div className="ln-admin verification-admin">
@@ -829,8 +922,8 @@ export function AdminVerificationClient({
                     </h3>
                     <p>
                       {verification.reviewNotificationSentAt
-                        ? `Sent ${dateTime(verification.reviewNotificationSentAt)}. Approval is enabled after the evidence is reviewed.`
-                        : "Not sent. Company approval remains disabled until the secure review packet is delivered."}
+                        ? `Sent ${dateTime(verification.reviewNotificationSentAt)}. This confirms the secure review packet was delivered, not that evidence was reviewed.`
+                        : "Not sent. Required before approving evidence received through the email channel."}
                     </p>
                     <button
                       className="ln-admin-button is-secondary"
@@ -844,6 +937,103 @@ export function AdminVerificationClient({
                   </section>
 
                   <section className="verification-review-controls">
+                    <div>
+                      <h3>
+                        <ClipboardCheck aria-hidden="true" size={17} />
+                        Manual evidence attestation
+                      </h3>
+                      <label>
+                        <span>Evidence review source</span>
+                        <select
+                          onChange={(event) =>
+                            setReviewSource(
+                              event.target.value as ManualEvidenceReviewSource,
+                            )
+                          }
+                          value={reviewSource}
+                        >
+                          {REVIEW_SOURCES.map((option) => (
+                            <option key={option.value} value={option.value}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        <span>Optional email thread reference</span>
+                        <input
+                          maxLength={200}
+                          onChange={(event) =>
+                            setEmailThreadReference(event.target.value)
+                          }
+                          placeholder="Gmail message or thread ID, if available"
+                          type="text"
+                          value={emailThreadReference}
+                        />
+                      </label>
+                      {availableDocumentCategories.length > 0 ? (
+                        <fieldset>
+                          <legend>Document categories reviewed</legend>
+                          {availableDocumentCategories.map((category) => (
+                            <label key={category}>
+                              <input
+                                checked={documentCategoriesReviewed.includes(
+                                  category,
+                                )}
+                                onChange={(event) => {
+                                  setDocumentCategoriesReviewed((current) =>
+                                    event.target.checked
+                                      ? [...current, category]
+                                      : current.filter(
+                                          (item) => item !== category,
+                                        ),
+                                  );
+                                }}
+                                type="checkbox"
+                              />
+                              {category}
+                            </label>
+                          ))}
+                        </fieldset>
+                      ) : (
+                        <label>
+                          <span>Document categories reviewed</span>
+                          <input
+                            onChange={(event) =>
+                              setDocumentCategoriesReviewed(
+                                event.target.value
+                                  .split(",")
+                                  .map((item) => item.trim())
+                                  .filter(Boolean),
+                              )
+                            }
+                            placeholder="Business registration, insurance, towing license"
+                            type="text"
+                            value={documentCategoriesReviewed.join(", ")}
+                          />
+                        </label>
+                      )}
+                      <label>
+                        <input
+                          checked={attestationConfirmed}
+                          onChange={(event) =>
+                            setAttestationConfirmed(event.target.checked)
+                          }
+                          type="checkbox"
+                        />
+                        {MANUAL_EVIDENCE_ATTESTATION_TEXT}
+                      </label>
+                      {verification.manualEvidenceReview ? (
+                        <p>
+                          Evidence attested{" "}
+                          {dateTime(
+                            verification.manualEvidenceReview
+                              .attestationConfirmedAt,
+                          )}
+                          .
+                        </p>
+                      ) : null}
+                    </div>
                     <div>
                       <h3>
                         <StickyNote aria-hidden="true" size={17} />
@@ -883,10 +1073,7 @@ export function AdminVerificationClient({
                     <div className="verification-decision-actions">
                       <button
                         className="ln-admin-button is-primary"
-                        disabled={
-                          Boolean(busy) ||
-                          !verification.reviewNotificationSentAt
-                        }
+                        disabled={Boolean(busy) || !canApprove}
                         onClick={() => void review("APPROVE")}
                         type="button"
                       >
@@ -913,7 +1100,10 @@ export function AdminVerificationClient({
                       </button>
                       <button
                         className="ln-admin-button is-danger"
-                        disabled={Boolean(busy)}
+                        disabled={
+                          Boolean(busy) ||
+                          verification.verificationStatus !== "VERIFIED"
+                        }
                         onClick={() => void review("SUSPEND")}
                         type="button"
                       >

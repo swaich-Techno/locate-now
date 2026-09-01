@@ -42,6 +42,24 @@ export const VERIFICATION_DOCUMENT_SCAN_STATUSES = [
 export type VerificationDocumentScanStatus =
   (typeof VERIFICATION_DOCUMENT_SCAN_STATUSES)[number];
 
+export const MANUAL_EVIDENCE_REVIEW_SOURCES = [
+  "EMAIL_CHANNEL",
+  "UPLOADED_DOCUMENTS",
+  "BOTH",
+] as const;
+
+export type ManualEvidenceReviewSource =
+  (typeof MANUAL_EVIDENCE_REVIEW_SOURCES)[number];
+
+export interface ManualEvidenceReviewRecord {
+  evidenceReviewedAt: Date;
+  evidenceReviewedBy: Types.ObjectId;
+  reviewSource: ManualEvidenceReviewSource;
+  emailThreadReference?: string | null;
+  documentCategoriesReviewed: string[];
+  attestationConfirmedAt: Date;
+}
+
 export interface VerificationDocumentRecord {
   documentId?: string;
   objectKey: string;
@@ -110,9 +128,54 @@ export interface BusinessVerificationRecord {
   reviewedAt?: Date | null;
   submittedAt?: Date | null;
   reviewNotificationSentAt?: Date | null;
+  manualEvidenceReview?: ManualEvidenceReviewRecord | null;
   createdAt: Date;
   updatedAt: Date;
 }
+
+const manualEvidenceReviewSchema = new Schema<ManualEvidenceReviewRecord>(
+  {
+    evidenceReviewedAt: { type: Date, required: true },
+    evidenceReviewedBy: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
+    reviewSource: {
+      type: String,
+      enum: MANUAL_EVIDENCE_REVIEW_SOURCES,
+      required: true,
+    },
+    emailThreadReference: {
+      type: String,
+      trim: true,
+      maxlength: 200,
+      default: null,
+    },
+    documentCategoriesReviewed: {
+      type: [String],
+      required: true,
+      default: [],
+      validate: {
+        validator(value: string[]) {
+          return (
+            Array.isArray(value) &&
+            value.length > 0 &&
+            value.every(
+              (item) =>
+                typeof item === "string" &&
+                item.trim().length > 0 &&
+                item.length <= 80,
+            )
+          );
+        },
+        message: "At least one reviewed document category is required.",
+      },
+    },
+    attestationConfirmedAt: { type: Date, required: true },
+  },
+  { _id: false },
+);
 
 const verificationDocumentSchema = new Schema<VerificationDocumentRecord>(
   {
@@ -448,6 +511,10 @@ const businessVerificationSchema =
       reviewedAt: { type: Date, default: null },
       submittedAt: { type: Date, default: null },
       reviewNotificationSentAt: { type: Date, default: null },
+      manualEvidenceReview: {
+        type: manualEvidenceReviewSchema,
+        default: null,
+      },
     },
     { timestamps: true, versionKey: false },
   );

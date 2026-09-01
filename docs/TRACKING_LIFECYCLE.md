@@ -73,7 +73,7 @@ Ending, completing, cancelling, expiring, or archiving makes the bearer token
 unusable because the public route rejects the request status. The token hashes
 remain as security/audit state rather than being made recoverable.
 
-The dashboard asks for confirmation before end/archive and polls every five
+The dashboard asks for confirmation before end/archive and polls every fifteen
 seconds for updates. This is polling, not a push/WebSocket guarantee.
 
 ## Recipient consent flow

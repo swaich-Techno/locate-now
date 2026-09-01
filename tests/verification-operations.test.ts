@@ -103,9 +103,33 @@ describe("business verification operations", () => {
     expect(result.verificationResult).toMatchObject({
       provider: "MANUAL",
     });
+    expect(result.manualEvidenceReview).toBeNull();
     expect(result).not.toHaveProperty("normalizedBusinessPhone");
     expect(result).not.toHaveProperty("normalizedUsdotNumber");
     expect(result.documents[0]).not.toHaveProperty("objectKey");
+  });
+
+  it("serializes manual evidence review metadata for administrators", () => {
+    const result = serializeAdminVerification({
+      ...fixture(),
+      manualEvidenceReview: {
+        evidenceReviewedAt: new Date("2026-08-31T12:00:00.000Z"),
+        evidenceReviewedBy: "507f1f77bcf86cd799439013",
+        reviewSource: "BOTH",
+        emailThreadReference: "gmail-thread-123",
+        documentCategoriesReviewed: ["Commercial insurance"],
+        attestationConfirmedAt: new Date("2026-08-31T12:00:00.000Z"),
+      },
+    } as never);
+
+    expect(result.manualEvidenceReview).toEqual({
+      evidenceReviewedAt: "2026-08-31T12:00:00.000Z",
+      evidenceReviewedBy: "507f1f77bcf86cd799439013",
+      reviewSource: "BOTH",
+      emailThreadReference: "gmail-thread-123",
+      documentCategoriesReviewed: ["Commercial insurance"],
+      attestationConfirmedAt: "2026-08-31T12:00:00.000Z",
+    });
   });
 
   it("allows only explicit review transitions", () => {
@@ -179,6 +203,14 @@ describe("business verification operations", () => {
     );
     expect(billingApi).toContain("requireVerifiedCompanySession");
     expect(billingApi).not.toContain("requireCompanySession");
+  });
+
+  it("clears manual evidence attestation when more information is requested", () => {
+    const serviceSource = readFileSync(
+      join(process.cwd(), "lib/business/service.ts"),
+      "utf8",
+    );
+    expect(serviceSource).toContain("manualEvidenceReview: null");
   });
 
   it("exposes all supported business categories through the review model", () => {

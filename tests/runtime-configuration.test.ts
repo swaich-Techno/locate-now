@@ -45,6 +45,48 @@ describe("hosted runtime configuration", () => {
     );
   });
 
+  it("blocks preview deployments from using the production database name", () => {
+    expect(() =>
+      mongoSettings({
+        MONGODB_URI: "mongodb+srv://preview-user:secret@host/locate_now_preview",
+        MONGODB_DB_NAME: "locate_now",
+        VERCEL_ENV: "preview",
+      }),
+    ).toThrowError(
+      expect.objectContaining({
+        diagnosticCode: "PREVIEW_DATABASE_ISOLATION_NOT_VERIFIED",
+      }),
+    );
+  });
+
+  it("allows preview deployments with an isolated database name", () => {
+    expect(
+      mongoSettings({
+        MONGODB_URI: "mongodb+srv://preview-user:secret@host/locate_now_preview",
+        MONGODB_DB_NAME: "locate_now_preview",
+        VERCEL_ENV: "preview",
+      }),
+    ).toEqual({
+      uri: "mongodb+srv://preview-user:secret@host/locate_now_preview",
+      databaseName: "locate_now_preview",
+    });
+  });
+
+  it("can enforce preview database isolation locally with PREVIEW_DATABASE_GUARD", () => {
+    expect(() =>
+      mongoSettings({
+        MONGODB_URI: "mongodb+srv://preview-user:secret@host/locate_now",
+        MONGODB_DB_NAME: "locate_now",
+        NODE_ENV: "development",
+        PREVIEW_DATABASE_GUARD: "true",
+      }),
+    ).toThrowError(
+      expect.objectContaining({
+        diagnosticCode: "PREVIEW_DATABASE_ISOLATION_NOT_VERIFIED",
+      }),
+    );
+  });
+
   it("classifies safely detectable MongoDB authentication failures", () => {
     const diagnostic = mongoConnectionDiagnostic({
       name: "MongoServerError",

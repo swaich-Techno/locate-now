@@ -6,6 +6,9 @@ import {
   BusinessVerification,
   type BusinessVerificationDocument,
   type BusinessVerificationStatus,
+  MANUAL_EVIDENCE_REVIEW_SOURCES,
+  type ManualEvidenceReviewRecord,
+  type ManualEvidenceReviewSource,
 } from "../../models/business-verification";
 import {
   AuditLog,
@@ -95,6 +98,16 @@ export const ADMIN_VERIFICATION_ACTIONS = [
 export type AdminVerificationAction =
   (typeof ADMIN_VERIFICATION_ACTIONS)[number];
 
+export const MANUAL_EVIDENCE_ATTESTATION_TEXT =
+  "I confirm I reviewed the required business documents received through the approved company-verification email channel and the supplied information is sufficient for manual approval.";
+
+export interface ManualEvidenceAttestationInput {
+  reviewSource: ManualEvidenceReviewSource;
+  documentCategoriesReviewed: string[];
+  emailThreadReference?: string;
+  attestationConfirmed: boolean;
+}
+
 export interface VerificationDocumentSummary {
   id?: string;
   documentType: string;
@@ -156,6 +169,14 @@ export interface AdminVerificationView extends CompanyVerificationView {
   verificationResult: Record<string, unknown> | null;
   reviewedBy: string | null;
   reviewNotificationSentAt: string | null;
+  manualEvidenceReview: {
+    evidenceReviewedAt: string;
+    evidenceReviewedBy: string;
+    reviewSource: ManualEvidenceReviewSource;
+    emailThreadReference: string | null;
+    documentCategoriesReviewed: string[];
+    attestationConfirmedAt: string;
+  } | null;
 }
 
 type VerificationSerializationInput =
@@ -218,6 +239,44 @@ function documentSummaries(value: unknown): VerificationDocumentSummary[] {
       },
     ];
   });
+}
+
+function serializeManualEvidenceReview(
+  value: unknown,
+): AdminVerificationView["manualEvidenceReview"] {
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  const reviewSource = stringValue(record.reviewSource);
+  if (
+    !(MANUAL_EVIDENCE_REVIEW_SOURCES as readonly string[]).includes(
+      reviewSource,
+    )
+  ) {
+    return null;
+  }
+  const evidenceReviewedAt = dateValue(record.evidenceReviewedAt);
+  const attestationConfirmedAt = dateValue(record.attestationConfirmedAt);
+  const categories = Array.isArray(record.documentCategoriesReviewed)
+    ? record.documentCategoriesReviewed.filter(
+        (item): item is string =>
+          typeof item === "string" && item.trim().length > 0,
+      )
+    : [];
+  if (
+    !evidenceReviewedAt ||
+    !attestationConfirmedAt ||
+    categories.length === 0
+  ) {
+    return null;
+  }
+  return {
+    evidenceReviewedAt,
+    evidenceReviewedBy: objectIdValue(record.evidenceReviewedBy),
+    reviewSource: reviewSource as ManualEvidenceReviewSource,
+    emailThreadReference: optionalStringValue(record.emailThreadReference),
+    documentCategoriesReviewed: categories,
+    attestationConfirmedAt,
+  };
 }
 
 export function serializeCompanyVerification(
@@ -315,6 +374,71 @@ export function serializeAdminVerification(
       ? objectIdValue(record.reviewedBy)
       : null,
     reviewNotificationSentAt: dateValue(record.reviewNotificationSentAt),
+    manualEvidenceReview: serializeManualEvidenceReview(
+      record.manualEvidenceReview,
+    ),
+  };
+}
+
+function assertManualEvidenceAttestation(input: {
+  attestation?: ManualEvidenceAttestationInput;
+  reviewNotificationSentAt?: Date | null;
+  actorId: string;
+}): ManualEvidenceReviewRecord {
+  const attestation = input.attestation;
+  if (!attestation?.attestationConfirmed) {
+    throw new HttpError(
+      422,
+      "VERIFICATION_EVIDENCE_ATTESTATION_REQUIRED",
+      "Confirm that you reviewed the required business evidence before approving this company.",
+    );
+  }
+  const documentCategoriesReviewed = [
+    ...new Set(
+      attestation.documentCategoriesReviewed
+        .map((category) => category.trim())
+        .filter(Boolean),
+    ),
+  ];
+  if (documentCategoriesReviewed.length === 0) {
+    throw new HttpError(
+      422,
+      "VERIFICATION_DOCUMENT_CATEGORIES_REQUIRED",
+      "Select at least one document category you reviewed.",
+    );
+  }
+  if (
+    !(MANUAL_EVIDENCE_REVIEW_SOURCES as readonly string[]).includes(
+      attestation.reviewSource,
+    )
+  ) {
+    throw new HttpError(
+      422,
+      "VERIFICATION_EVIDENCE_SOURCE_INVALID",
+      "Choose a valid evidence review source.",
+    );
+  }
+  if (
+    (attestation.reviewSource === "EMAIL_CHANNEL" ||
+      attestation.reviewSource === "BOTH") &&
+    !input.reviewNotificationSentAt
+  ) {
+    throw new HttpError(
+      409,
+      "VERIFICATION_REVIEW_EMAIL_REQUIRED",
+      "Email the administrator review packet before approving evidence received through the email channel.",
+    );
+  }
+  const occurredAt = new Date();
+  return {
+    evidenceReviewedAt: occurredAt,
+    evidenceReviewedBy: new Types.ObjectId(input.actorId),
+    reviewSource: attestation.reviewSource,
+    emailThreadReference: cleanOptionalInput(
+      attestation.emailThreadReference,
+    ),
+    documentCategoriesReviewed,
+    attestationConfirmedAt: occurredAt,
   };
 }
 
@@ -1066,6 +1190,7 @@ export async function reviewBusinessVerification(input: {
   action: AdminVerificationAction;
   reason?: string;
   internalNotes?: string;
+  attestation?: ManualEvidenceAttestationInput;
   actor: VerificationActor;
 }): Promise<AdminVerificationView> {
   if (input.action === "EMAIL_REVIEW_PACKET") {
@@ -1127,14 +1252,13 @@ export async function reviewBusinessVerification(input: {
       }
 
       let nextStatus = beforeStatus;
+      let approvalEvidenceReview: ManualEvidenceReviewRecord | null = null;
       if (input.action === "APPROVE") {
-        if (!verification.reviewNotificationSentAt) {
-          throw new HttpError(
-            409,
-            "VERIFICATION_REVIEW_EMAIL_REQUIRED",
-            "Email the administrator review packet before approving this company.",
-          );
-        }
+        approvalEvidenceReview = assertManualEvidenceAttestation({
+          attestation: input.attestation,
+          reviewNotificationSentAt: verification.reviewNotificationSentAt,
+          actorId: input.actor.id,
+        });
         assertVerificationSubmissionComplete(verification);
         await reserveBusinessIdentityClaims({
           verification,
@@ -1149,6 +1273,7 @@ export async function reviewBusinessVerification(input: {
           rejectionReason: null,
           reviewMessage:
             "Your business is verified. You may now activate an eligible trial or paid plan.",
+          manualEvidenceReview: approvalEvidenceReview,
           ...verifiedPhoneHashFields(verification),
         });
       } else if (input.action === "REJECT") {
@@ -1171,6 +1296,7 @@ export async function reviewBusinessVerification(input: {
         Object.assign(fields, {
           verificationStatus: nextStatus,
           reviewNotificationSentAt: null,
+          manualEvidenceReview: null,
           rejectionReason: null,
           reviewMessage: input.reason!.trim(),
         });
@@ -1231,6 +1357,20 @@ export async function reviewBusinessVerification(input: {
         metadata: {
           reasonProvided: Boolean(input.reason?.trim()),
           internalNotesUpdated: input.internalNotes !== undefined,
+          ...(approvalEvidenceReview
+            ? {
+                emailEvidenceReviewed: true,
+                evidenceSource: approvalEvidenceReview.reviewSource,
+                documentCategoriesReviewed:
+                  approvalEvidenceReview.documentCategoriesReviewed,
+                ...(approvalEvidenceReview.emailThreadReference
+                  ? {
+                      emailThreadReference:
+                        approvalEvidenceReview.emailThreadReference,
+                    }
+                  : {}),
+              }
+            : {}),
         },
         session,
       });

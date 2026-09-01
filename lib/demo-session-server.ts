@@ -4,6 +4,7 @@ import {
   isDemoAccessToken,
 } from "./demo-session";
 import { HttpError } from "./http";
+import { trackingFreshnessThresholds } from "./tracking-freshness";
 import { DemoSession, type DemoSessionDocument } from "../models";
 
 export type DemoTokenRole = "sender" | "recipient";
@@ -125,12 +126,14 @@ export function serializeDemoSenderSession(
         ),
       )
     : null;
+  const { staleAfterSeconds, offlineAfterSeconds } =
+    trackingFreshnessThresholds();
   const connectionState =
     secondsSinceUpdate === null
       ? null
-      : secondsSinceUpdate <= 30
+      : secondsSinceUpdate <= staleAfterSeconds
         ? "LIVE"
-        : secondsSinceUpdate <= 120
+        : secondsSinceUpdate <= offlineAfterSeconds
           ? "DELAYED"
           : "OFFLINE";
 

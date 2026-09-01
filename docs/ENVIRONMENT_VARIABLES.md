@@ -23,7 +23,8 @@ is server-only.
 | --- | --- | --- | --- |
 | `NEXT_PUBLIC_APP_URL` | Required | Absolute origin; HTTPS in production | Canonical source for shared links, OAuth callbacks, email links, checkout callbacks, and metadata. Must not contain an untrusted path/query. |
 | `MONGODB_URI` | Required | MongoDB/SRV URI | Dedicated transaction-capable Locate Now database user. Never expose to the browser. |
-| `MONGODB_DB_NAME` | Optional | `locate_now` | Database selected by Mongoose when not encoded/selected elsewhere. |
+| `MONGODB_DB_NAME` | Optional | `locate_now` | Database selected by Mongoose when not encoded/selected elsewhere. Preview deployments must use an isolated name such as `locate_now_preview`; when `VERCEL_ENV=preview`, the default `locate_now` name is rejected. |
+| `PREVIEW_DATABASE_GUARD` | Optional | unset | When set to `true` outside production, applies the same preview database isolation check locally even if `VERCEL_ENV` is not `preview`. |
 
 Production example:
 
@@ -171,8 +172,8 @@ cache, retention period, and business use before configuring it.
 
 | Variable | Requirement | Format/default | Purpose |
 | --- | --- | --- | --- |
-| `TRACKING_STALE_AFTER_SECONDS` | Optional | Integer 30–3,600; default 90 | Age of the last accepted location at which an Active request becomes Location Stale. |
-| `TRACKING_OFFLINE_AFTER_SECONDS` | Optional | Integer 60–86,400; default 300 | Age at which Active/Location Stale becomes Recipient Offline. The effective value is always at least Stale + 30 seconds. |
+| `TRACKING_STALE_AFTER_SECONDS` | Optional | Integer 30–3,600; default 30 | Age of the last accepted location at which an Active request becomes Location Stale. |
+| `TRACKING_OFFLINE_AFTER_SECONDS` | Optional | Integer 60–86,400; default 120 | Age at which Active/Location Stale becomes Recipient Offline. The effective value is always at least Stale + 30 seconds. |
 | `TRACKING_MAINTENANCE_BATCH_SIZE` | Optional | Integer 4–200; default 40 | Caps each scheduled tracking-maintenance run. Work advances through CAS-protected state transitions and a durable expiring-soon marker. |
 | `TRACKING_LINK_ENCRYPTION_SECRET` | Strongly recommended | Dedicated random value, at least 32 characters | AES-GCM encrypts the replay record used to make sender link regeneration idempotent. Falls back to `AUTH_SECRET`; rotation invalidates pending replay recovery only. |
 

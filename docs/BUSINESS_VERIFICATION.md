@@ -283,9 +283,16 @@ Company administrators can delete a Draft document through
 a clean document through
 `GET /api/admin/verifications/:verificationId/documents/:documentId`. That
 response is an audited, no-store, `nosniff`, frame-denied, sandboxed attachment;
-the browser never receives an object-storage URL or credential. A secured API
-exists, but the current administrator screen does not expose a download button,
-so staff must not be told the UI supports document viewing yet.
+the browser never receives an object-storage URL or credential. The
+administrator verification screen exposes secure document links for manual
+review.
+
+Before approving a company, a Super Admin must record explicit manual evidence
+attestation in `/admin/verifications`: evidence review source, document
+categories reviewed, optional email thread reference, and confirmation that
+required business documents received through the approved verification email
+channel were reviewed. Email delivery of the review packet alone does not
+satisfy approval.
 
 Raw content is never stored in MongoDB. Object keys and scan-reference hashes
 are excluded from normal queries, filenames are not persisted, and scanner

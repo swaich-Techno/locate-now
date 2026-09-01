@@ -48,25 +48,30 @@ describe("administrator verification review email", () => {
     expect(message).not.toHaveProperty("attachments");
   });
 
-  it("requires a delivered review email before company approval", () => {
-    expect(serviceSource).toContain('"EMAIL_REVIEW_PACKET"');
+  it("requires explicit manual evidence attestation before company approval", () => {
+    expect(serviceSource).toContain("assertManualEvidenceAttestation");
     expect(serviceSource).toContain(
-      "if (!verification.reviewNotificationSentAt)",
+      '"VERIFICATION_EVIDENCE_ATTESTATION_REQUIRED"',
     );
     expect(serviceSource).toContain(
       '"VERIFICATION_REVIEW_EMAIL_REQUIRED"',
     );
+    expect(serviceSource).toContain("reviewNotificationSentAt");
+    expect(serviceSource).toContain("EMAIL_CHANNEL");
     expect(
       BusinessVerification.schema.path("reviewNotificationSentAt"),
     ).toBeDefined();
+    expect(
+      BusinessVerification.schema.path("manualEvidenceReview"),
+    ).toBeDefined();
   });
 
-  it("keeps document access and email delivery in the SUPER_ADMIN workflow", () => {
+  it("keeps document access, email delivery, and attestation in the SUPER_ADMIN workflow", () => {
     expect(adminUiSource).toContain("Open secure document");
     expect(adminUiSource).toContain('review("EMAIL_REVIEW_PACKET")');
-    expect(adminUiSource).toContain(
-      "!verification.reviewNotificationSentAt",
-    );
+    expect(adminUiSource).toContain("Manual evidence attestation");
+    expect(adminUiSource).toContain("attestationConfirmed");
+    expect(adminUiSource).toContain("canApprove");
   });
 
   it("keeps test administrator credentials environment-only", () => {

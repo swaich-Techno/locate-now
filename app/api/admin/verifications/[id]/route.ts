@@ -6,6 +6,7 @@ import {
   reviewBusinessVerification,
   serializeAdminVerification,
 } from "@/lib/business/service";
+import { MANUAL_EVIDENCE_REVIEW_SOURCES } from "@/models/business-verification";
 import { dbConnect } from "@/lib/db";
 import {
   assertRateLimit,
@@ -26,13 +27,36 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const attestationSchema = z
+  .object({
+    reviewSource: z.enum(MANUAL_EVIDENCE_REVIEW_SOURCES),
+    documentCategoriesReviewed: z
+      .array(z.string().trim().min(1).max(80))
+      .min(1)
+      .max(20),
+    emailThreadReference: z.string().trim().max(200).optional(),
+    attestationConfirmed: z.literal(true),
+  })
+  .strict();
+
 const actionSchema = z
   .object({
     action: z.enum(ADMIN_VERIFICATION_ACTIONS),
     reason: z.string().trim().max(2_000).optional(),
     internalNotes: z.string().trim().max(5_000).optional(),
+    attestation: attestationSchema.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, context) => {
+    if (value.action === "APPROVE" && !value.attestation) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          "Manual evidence attestation is required before approving a company.",
+        path: ["attestation"],
+      });
+    }
+  });
 
 function assertVerificationId(id: string): void {
   if (!Types.ObjectId.isValid(id)) {
@@ -57,6 +81,10 @@ function safeAuditMetadata(
     "internalNotesUpdated",
     "appealSubmitted",
     "changedFields",
+    "emailEvidenceReviewed",
+    "evidenceSource",
+    "documentCategoriesReviewed",
+    "emailThreadReference",
   ] as const;
   return Object.fromEntries(
     allowed.flatMap((key) =>
@@ -150,6 +178,7 @@ export async function PATCH(
         action: input.action,
         reason: input.reason,
         internalNotes: input.internalNotes,
+        attestation: input.attestation,
         actor: {
           id: session.id,
           email: session.email,

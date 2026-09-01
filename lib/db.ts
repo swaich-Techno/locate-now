@@ -20,15 +20,33 @@ const cache: MongooseCache = globalThis.__locateNowMongoose ?? {
 
 globalThis.__locateNowMongoose = cache;
 
+const DEFAULT_DATABASE_NAME = "locate_now";
+
 type MongoEnvironment = {
   MONGODB_URI?: string;
   MONGODB_DB_NAME?: string;
+  VERCEL_ENV?: string;
+  NODE_ENV?: string;
+  PREVIEW_DATABASE_GUARD?: string;
 };
+
+function previewDatabaseGuardActive(
+  settings: MongoEnvironment,
+): boolean {
+  if (settings.VERCEL_ENV === "preview") return true;
+  return (
+    settings.NODE_ENV !== "production" &&
+    settings.PREVIEW_DATABASE_GUARD === "true"
+  );
+}
 
 export function mongoSettings(environment?: MongoEnvironment) {
   const settings = environment ?? {
     MONGODB_URI: process.env.MONGODB_URI,
     MONGODB_DB_NAME: process.env.MONGODB_DB_NAME,
+    VERCEL_ENV: process.env.VERCEL_ENV,
+    NODE_ENV: process.env.NODE_ENV,
+    PREVIEW_DATABASE_GUARD: process.env.PREVIEW_DATABASE_GUARD,
   };
   const uri = settings.MONGODB_URI?.trim();
   if (!uri) {
@@ -38,9 +56,24 @@ export function mongoSettings(environment?: MongoEnvironment) {
     );
   }
 
+  const configuredDatabaseName = settings.MONGODB_DB_NAME?.trim();
+  const databaseName = configuredDatabaseName || DEFAULT_DATABASE_NAME;
+
+  if (previewDatabaseGuardActive(settings)) {
+    if (
+      !configuredDatabaseName ||
+      databaseName === DEFAULT_DATABASE_NAME
+    ) {
+      throw new RuntimeDiagnosticError(
+        "PREVIEW_DATABASE_ISOLATION_NOT_VERIFIED",
+        "Preview deployments must use an isolated MongoDB database name other than locate_now.",
+      );
+    }
+  }
+
   return {
     uri,
-    databaseName: settings.MONGODB_DB_NAME?.trim() || "locate_now",
+    databaseName,
   };
 }
 
